@@ -26,9 +26,28 @@
 - ffmpeg + gifsicle
 - C++17 / CMake
 
+## 工作区位置与命名
+
+- 工作区路径：`projects/apps/gif-watermark-tool/`，分类为完整桌面应用，使用 `qt-desktop` 模板纳管。
+- `gif-watermark-tool` 仅是外层目录名；程序名、CMake 目标、QML 模块和设置标识继续使用 `GifWaterMarkTool`，无需同步改名。
+- `core/`、`qml/`、`resources/`、`tools/` 等内部布局保留；`build/` 是本地构建区，`deploy_p3/` 保留为历史本地打包目录，不自动视为正式发布归档。
+- 正式发布物通过工作区 `dev.ps1 release` 归档到 `releases/gif-watermark-tool/windows/v<版本>/`；使用方法见工作区 `workspace/README.md`。
+
 ## 构建
 
-```bash
-cmake -B build -DCMAKE_PREFIX_PATH=/path/to/Qt/6.5.3/mingw_64
-cmake --build build
+需要 Qt 6.5.3 MinGW 64-bit、匹配的 MinGW 编译器和 CMake。先配置好工具链终端（`cmake`、`mingw32-make`、`g++` 可用，Qt 与 MinGW 的 `bin/` 已在 PATH），并将 `QT_ROOT` 环境变量设为本机 Qt 套件目录（其中包含 `bin/qmake.exe`）。以下 PowerShell 命令均在项目根目录执行：
+
+```powershell
+if (-not $env:QT_ROOT -or -not (Test-Path -LiteralPath "$env:QT_ROOT/bin/qmake.exe")) { throw '请先设置 QT_ROOT 为本机 Qt MinGW 套件目录。' }
+cmake -S . -B build/local-mingw-debug -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Debug "-DCMAKE_PREFIX_PATH=$env:QT_ROOT"
+if ($LASTEXITCODE -ne 0) { throw 'CMake 配置失败。' }
+cmake --build build/local-mingw-debug
+if ($LASTEXITCODE -ne 0) { throw '编译失败。' }
+.\build\local-mingw-debug\GifWaterMarkTool.exe
 ```
+
+也可用 Qt Creator 打开本目录的 `CMakeLists.txt`，选择对应 Qt 套件，将构建目录设为 `build/local-mingw-debug` 并重新配置。
+
+迁移前的构建缓存仍记录旧绝对路径，不能直接复用，也不要全文替换缓存中的路径。旧构建目录与手写测试文件均保留；新的构建目录由本机工具链重新生成。重新构建也会更新开发期 `tools/` 回退路径。
+
+`_shot2.ps1` 按脚本自身位置定位 `deploy_p3/GifWaterMarkTool.exe`，截图保存到 `build/screenshots/`；该脚本会启动并关闭应用，仅在需要截图时手动运行。

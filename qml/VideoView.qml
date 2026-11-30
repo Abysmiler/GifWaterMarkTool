@@ -12,11 +12,10 @@ Item {
     id: view
     anchors.fill: parent
 
-    // ---- 任务模型：{path, name, durationMs, width, height, previewUrl, loops, status, err, outPath, progress} ----
+    // ---- 片段模型：{path, name, durationMs, width, height, previewUrl, sourceUrl, loops, status, err} ----
+    // 清单从上到下即成片顺序，全部片段合成一个 MP4。status: "wait" | "fail"（导出前预检不可读）
     property var tasks: []
-    readonly property int  doneCount: tasks.filter(function(t){ return t.status === "ok" }).length
     readonly property int  failCount: tasks.filter(function(t){ return t.status === "fail" }).length
-    readonly property int  pendingCount: tasks.filter(function(t){ return t.status === "wait" }).length
     readonly property real totalOutSec: tasks.reduce(function(acc, t) {
         return acc + (t.durationMs > 0 ? t.durationMs * t.loops / 1000 : 0)
     }, 0)
@@ -42,11 +41,9 @@ Item {
         property string outFolder: ""
     }
 
-    // ---- 队列调度 ----
-    property int current: -1        // 正在导出的任务下标；-1 空闲
+    // ---- 导出状态 ----
     property bool running: false
     property int selectedIndex: -1
-    property int currentProgress: 0 // 当前导出段进度（独立属性，避免 tick 触发清单全量重建）
 
     readonly property var activeTask: {
         if (tasks.length === 0) return null
@@ -57,28 +54,19 @@ Item {
     VideoExporter {
         id: exporter
         // 回调内一律 view. 前缀访问视图状态：裸名会解析到 exporter 自身属性（如只读 running）
-        onProgressChanged: view.currentProgress = exporter.progress
         onFinished: function(ok, status, path, err) {
-            if (view.current < 0 || view.current >= view.tasks.length) { view.running = false; return }
-            var t = view.tasks[view.current]
-            if (status === VideoExporter.ExportCancelled) {
-                t.status = "wait"; t.progress = 0
-                view.tasks = view.tasks.slice()
-                view.running = false
-                toast.show(qsTr("已取消"), false, "")
+            view.running = false
+            if (status === VideoExporter.ExportCancelled) { toast.show(qsTr("已取消"), false, ""); return }
+            if (!ok) {
+                console.warn("[video] 合成失败:", err)
+                // 提示条只放首行（ffmpeg 原始输出很长，接在首行之后），完整信息见 gwm.log
+                var lines = String(err || qsTr("导出失败")).split("\n")
+                toast.show(lines[0] + (lines.length > 1 ? qsTr("，详情见 gwm.log") : ""), false, "")
                 return
             }
-            t.status = ok ? "ok" : "fail"
-            t.err = ok ? "" : String(err || "导出失败").replace(/\s+/g, " ").slice(0, 160)
-            view.tasks = view.tasks.slice()
-            view.current++
-            if (view.current < view.tasks.length) Qt.callLater(view.exportCurrent)
-            else {
-                view.running = false
-                var okN = view.doneCount, failN = view.failCount
-                if (failN > 0) toast.show(qsTr("完成：%1 成功 · %2 失败（行内有原因）").arg(okN).arg(failN), false, "")
-                else { toast.show(qsTr("视频导出完成 · 共 %1 段").arg(okN), true, t.outPath); stampAnim.restart() }
-            }
+            toast.show(qsTr("视频导出完成 · %1 段 · %2").arg(view.tasks.length)
+                       .arg(view.fmtSec(view.totalOutSec * 1000)), true, path)
+            stampAnim.restart()
         }
     }
 
@@ -89,8 +77,9 @@ Item {
     }
 
     function addTask(path) {
-        for (var i = 0; i < tasks.length; i++)
-            if (tasks[i].path === path && tasks[i].status === "wait") { toast.show(qsTr("该 GIF 已在清单里"), false, ""); return }
+        // 导出已按开工时的清单快照合成，中途加入的片段不会进成片，故直接拦下
+        if (running) { toast.show(qsTr("正在导出，完成后再添加"), false, ""); return }
+        // 同一 GIF 允许重复加入（如 A→B→A 穿插），每格各自设循环
         var info = exporter.probeGif(path)
         // 抽帧先于入列，任务一次性构造完成（避免二次 slice 触发清单重建闪烁）
         var previewUrl = exporter.extractPreview(path)
@@ -105,7 +94,7 @@ Item {
             // 默认循环：选使成片最接近 2s 的循环数（round(2s/源时长)，≥1；
             // 如 1s→×2、0.64s→×3≈1.92s、1.8s→×1 不硬凑）；源时长未知则 ×1
             loops: info.durationMs > 0 ? Math.max(1, Math.round(2000 / info.durationMs)) : 1,
-            status: "wait", err: "", outPath: "", progress: 0
+            status: "wait", err: ""
         }
         tasks.push(task)
         tasks = tasks.slice()
@@ -119,39 +108,35 @@ Item {
             selectedIndex = tasks.length - 1
     }
 
-    function outPathFor(t) {
-        var dir = vsSettings.outFolder
-        if (dir === "") return ""
-        var base = t.name.replace(/\.gif$/i, "")
-        return dir + "/" + base + "_" + resPresets[vsSettings.resIndex].label
+    // 成片文件名：<首段名>_等N段_<分辨率><帧率>.mp4（单段省略「等N段」）；同名由 C++ 侧自动加 _2/_3，不覆盖
+    function mergedOutPath() {
+        var base = tasks[0].name.replace(/\.gif$/i, "")
+        var count = tasks.length > 1 ? "_等" + tasks.length + "段" : ""
+        return vsSettings.outFolder + "/" + base + count + "_" + resPresets[vsSettings.resIndex].label
                + fpsOptions[vsSettings.fpsIndex] + ".mp4"
     }
 
     function startExport() {
         if (running || tasks.length === 0) return
         if (vsSettings.outFolder === "") { toast.show(qsTr("请先选择输出文件夹"), false, ""); return }
+        // 预检：添加时读不出 GIF 头尺寸的片段（缺失、损坏或不是 GIF）标红，整片不开工。
+        // 不看时长：无延时块的单帧静态 GIF 时长为 N/A 但能正常出片，只是不显示进度
+        var bad = 0
         for (var i = 0; i < tasks.length; i++) {
-            if (tasks[i].status === "fail") { tasks[i].status = "wait"; tasks[i].err = "" }
-            tasks[i].outPath = outPathFor(tasks[i])
+            var ok = tasks[i].width > 0
+            tasks[i].status = ok ? "wait" : "fail"
+            tasks[i].err = ok ? "" : qsTr("无法读取：文件缺失、损坏或不是 GIF")
+            if (!ok) bad++
         }
         tasks = tasks.slice()
-        current = 0
-        running = true
-        exportCurrent()
-    }
+        if (bad > 0) { toast.show(qsTr("有 %1 段无法读取，移除后再导出").arg(bad), false, ""); return }
 
-    function exportCurrent() {
-        if (current < 0 || current >= tasks.length) { running = false; return }
-        var t = tasks[current]
-        if (t.status === "ok") {   // 跳过已成功
-            current++; if (current < tasks.length) Qt.callLater(exportCurrent); else { running = false }
-            return
-        }
-        t.status = "run"; tasks = tasks.slice()
+        var segs = tasks.map(function(t) { return { path: t.path, loops: t.loops, durationMs: t.durationMs } })
         var res = resPresets[vsSettings.resIndex]
-        exporter.exportOne(t.path, t.loops, res.w, res.h,
-                           fpsOptions[vsSettings.fpsIndex], crfOptions[vsSettings.qualityIndex],
-                           t.outPath)
+        running = true   // 先置位：exportConcat 参数校验失败会同步回调 finished 复位
+        exporter.exportConcat(segs, res.w, res.h,
+                              fpsOptions[vsSettings.fpsIndex], crfOptions[vsSettings.qualityIndex],
+                              mergedOutPath())
     }
 
     // ---- 台面底（独立背景层：玻璃面板采样它，避免面板自采样发灰）----
@@ -365,7 +350,7 @@ Item {
                             }
                             Text {
                                 anchors.horizontalCenter: parent.horizontalCenter
-                                text: qsTr("同一 GIF 可叠多格、设不同循环，短 GIF 叠成足长视频")
+                                text: qsTr("按清单从上到下合成一个视频，同一 GIF 可叠多格、设不同循环")
                                 color: Theme.textFaint
                                 font.family: Theme.fontUI
                                 font.pixelSize: 11
@@ -520,24 +505,14 @@ Item {
                                             asynchronous: true
                                             opacity: frame.modelData.status === "fail" ? 0.4 : 1.0
                                         }
-                                        // 导出中进度线
-                                        Rectangle {
-                                            anchors.left: parent.left
-                                            anchors.bottom: parent.bottom
-                                            height: 3
-                                            width: parent.width * (view.current === frame.index ? view.currentProgress : 0) / 100
-                                            color: Theme.seal
-                                            visible: frame.modelData.status === "run"
-                                        }
-                                        // 状态角标
+                                        // 状态角标：失败红；合成中全片同亮
                                         Rectangle {
                                             anchors.top: parent.top
                                             anchors.left: parent.left
                                             anchors.margins: 5
                                             width: 9; height: 9; radius: 4.5
-                                            color: frame.modelData.status === "ok" ? Theme.ok
-                                                 : frame.modelData.status === "fail" ? Theme.seal
-                                                 : frame.modelData.status === "run" ? Theme.sealHi
+                                            color: frame.modelData.status === "fail" ? Theme.seal
+                                                 : view.running ? Theme.sealHi
                                                  : Theme.line
                                         }
                                     }
@@ -588,7 +563,7 @@ Item {
                                             implicitHeight: 26
                                             from: 1; to: 999
                                             value: frame.modelData.loops
-                                            enabled: !view.running && frame.modelData.status !== "ok"
+                                            enabled: !view.running
                                             onEdited: function(v) {
                                                 view.tasks[frame.index].loops = Math.round(v)
                                                 view.tasks = view.tasks.slice()
@@ -822,7 +797,7 @@ Item {
                 // 导出状态/按钮
                 Text {
                     visible: view.running
-                    text: qsTr("%1/%2 · %3%").arg(view.current + 1).arg(view.tasks.length).arg(exporter.progress)
+                    text: qsTr("合成中 · %1%").arg(exporter.progress)
                     color: Theme.seal
                     font.family: Theme.fontMono
                     font.pixelSize: 12
@@ -835,14 +810,13 @@ Item {
                     onClicked: exporter.cancelExport()
                 }
                 AppButton {
-                    text: view.running ? qsTr("导出中…")
-                         : qsTr("导出视频") + (view.pendingCount > 0 ? " " + view.pendingCount : "")
+                    text: view.running ? qsTr("导出中…") : qsTr("导出视频")
                     kind: "primary"
                     implicitHeight: 36
                     leftPadding: 20; rightPadding: 20
-                    enabled: !view.running && view.pendingCount > 0 && vsSettings.outFolder !== ""
+                    enabled: !view.running && view.tasks.length > 0 && vsSettings.outFolder !== ""
                     onClicked: view.startExport()
-                    ToolTip.visible: hovered && !view.running && vsSettings.outFolder === "" && view.pendingCount > 0
+                    ToolTip.visible: hovered && !view.running && vsSettings.outFolder === "" && view.tasks.length > 0
                     ToolTip.text: qsTr("请先选择输出文件夹")
                     ToolTip.delay: 300
                 }

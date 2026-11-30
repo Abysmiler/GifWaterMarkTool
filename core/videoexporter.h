@@ -4,12 +4,14 @@
 #include <QObject>
 #include <QProcess>
 #include <QString>
+#include <QTemporaryFile>
+#include <QVariantList>
 #include <QVariantMap>
 #include <qqml.h>
 
 // GIF → MP4 视频导出引擎。刻意做成与水印管线（FFmpegRunner）零依赖的独立模块：
 // 不含水印/调色板逻辑，未来可整体抽出做成独立软件（自带 probe/export/cancel/progress）。
-// 单任务模型：QML 侧维护任务队列，逐个调 exportOne()；完成后 finished 信号回调。
+// 合成模型：QML 侧维护片段清单，一次调 exportConcat() 把全部片段按序合成一个 MP4；完成后 finished 信号回调。
 class VideoExporter : public QObject {
     Q_OBJECT
     QML_ELEMENT
@@ -34,11 +36,14 @@ public:
     // 供界面预览 GIF 内容。
     Q_INVOKABLE QString extractPreview(const QString &gifPath);
 
-    // 导出单个 GIF → MP4。loops=总播放次数(≥1，实现用 -stream_loop loops-1)。
-    // outWidth/outHeight 为画布尺寸（GIF 等比缩进画布，余量补黑边），fps/crf 编码参数。
-    Q_INVOKABLE void exportOne(const QString &gifPath, int loops,
-                               int outWidth, int outHeight, int fps, int crf,
-                               const QString &outPath);
+    // 把多段 GIF 按顺序合成一个 MP4。segments 为 [{path, loops, durationMs?}, ...]：
+    // loops=该段总播放次数(≥1，实现用 -stream_loop loops-1)；durationMs 可选，给出则免探测（仅用于进度）。
+    // outWidth/outHeight 为画布尺寸（各段等比缩进画布，余量补黑边）；<=0 为「原始」档：
+    // 画布取各段最大宽高（取偶），各段不缩放、居中补黑边。fps/crf 编码参数。
+    // outPath 已存在时自动改名为 _2/_3…（原子占位），绝不覆盖；实际路径经 finished 的 outputPath 回传。
+    Q_INVOKABLE void exportConcat(const QVariantList &segments,
+                                  int outWidth, int outHeight, int fps, int crf,
+                                  const QString &outPath);
 
     // 中途取消：kill ffmpeg，finished 以 status=Cancelled 回调
     Q_INVOKABLE void cancelExport();
@@ -59,8 +64,11 @@ private:
     void onReadyReadStandardOutput();
     void onReadyReadStandardError();
     void onFinished(int exitCode, QProcess::ExitStatus exitStatus);
+    void onProcessError(QProcess::ProcessError error);
+    void clearGraphFile();
 
     QProcess *m_proc = nullptr;
+    QTemporaryFile *m_graphFile = nullptr;    // 滤镜图脚本（-/filter_complex 读取），导出结束即删
     QString m_outPath;
     qint64 m_totalMs = -1;
     int m_progress = 0;

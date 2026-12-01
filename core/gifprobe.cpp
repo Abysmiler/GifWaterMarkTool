@@ -49,4 +49,63 @@ QSize imageSize(const QString &gifPath)
     return QSize(w, h);
 }
 
+// 顺序扫描 GIF 块结构：0x21 扩展（0xF9 为 GCE，含延时）、0x2C 图像（一帧）、0x3B 结束。
+// 只跳过数据子块，不解码像素。
+QList<int> frameDelaysMs(const QString &gifPath)
+{
+    QFile f(gifPath);
+    if (!f.open(QIODevice::ReadOnly))
+        return {};
+    const QByteArray d = f.readAll();
+    const qsizetype n = d.size();
+    auto u8 = [&d](qsizetype i) { return int(quint8(d[i])); };
+
+    if (n < 13 || !d.startsWith("GIF"))
+        return {};
+    qsizetype p = 13;                                   // 头 6 + 逻辑屏幕描述符 7
+    if (u8(10) & 0x80)
+        p += 3 * (qsizetype(1) << ((u8(10) & 7) + 1));  // 全局色表
+
+    // 跳过数据子块序列（长度字节 + 数据，直到 0 长度块）；越界返回 -1
+    auto skipSubBlocks = [&](qsizetype i) -> qsizetype {
+        while (i < n) {
+            const int len = u8(i);
+            i += 1 + len;
+            if (len == 0)
+                return i;
+        }
+        return -1;
+    };
+
+    QList<int> delays;
+    int delayCs = 10;                                   // ffmpeg default_delay
+    while (p >= 0 && p < n) {
+        const int tag = u8(p);
+        if (tag == 0x3B)                                // 结束
+            break;
+        if (tag == 0x21) {                              // 扩展
+            if (p + 1 >= n)
+                return {};
+            // GCE：块长 ≥4 即可读延时（ffmpeg 不要求恰为 4）；同一帧前多个 GCE 以最后一个为准
+            if (u8(p + 1) == 0xF9 && p + 5 < n && u8(p + 2) >= 4) {
+                const int cs = u8(p + 4) | (u8(p + 5) << 8);
+                delayCs = cs == 0 ? 10 : cs;            // ffmpeg：0 记 10cs，其余（含 1cs）照用
+            }
+            p = skipSubBlocks(p + 2);
+        } else if (tag == 0x2C) {                       // 图像描述符 = 一帧
+            if (p + 10 >= n)
+                return {};
+            const int packed = u8(p + 9);
+            p += 10;
+            if (packed & 0x80)
+                p += 3 * (qsizetype(1) << ((packed & 7) + 1));  // 局部色表
+            p = skipSubBlocks(p + 1);                   // LZW 最小码长 1 字节后是数据子块
+            delays.append(delayCs * 10);
+        } else {
+            break;                                      // 未知块：按已读到的帧为准
+        }
+    }
+    return delays;
+}
+
 } // namespace gifprobe

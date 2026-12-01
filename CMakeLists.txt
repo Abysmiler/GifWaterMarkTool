@@ -58,6 +58,8 @@ qt_add_qml_module(GifWaterMarkTool
         qml/SettingsDialog.qml
         qml/RenameView.qml
         qml/VideoView.qml
+        qml/SequencePlayer.qml
+        qml/sequence.mjs
 )
 
 # 窗口/任务栏图标：嵌入 :/icons/appicon.png，main.cpp 里 setWindowIcon

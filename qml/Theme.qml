@@ -24,6 +24,9 @@ QtObject {
     readonly property color stageA:     "#FAFCFE"
     readonly property color stageB:     "#E9EFF5"
 
+    // ---- 成片预览（与导出补边同色：ffmpeg pad=black）----
+    readonly property color matte:      "#000000"
+
     // ---- 文字（深板岩，非纯黑）----
     readonly property color text:       "#1E2A33"
     readonly property color textDim:    "#586974"

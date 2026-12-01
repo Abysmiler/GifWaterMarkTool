@@ -5,6 +5,7 @@ import QtQuick.Dialogs
 import QtQuick.Effects
 import QtCore
 import GifWaterMarkTool
+import "sequence.mjs" as Seq
 
 // 转视频工作台 —— 「剪辑台」左右布局：左竖向胶片清单（媒体池）、右看片台、底部参数条。
 // 自包含视图：自带背景层供玻璃采样；只依赖 core/VideoExporter，可整体抽出做独立软件。
@@ -12,7 +13,7 @@ Item {
     id: view
     anchors.fill: parent
 
-    // ---- 片段模型：{path, name, durationMs, width, height, previewUrl, sourceUrl, loops, status, err} ----
+    // ---- 片段模型：{path, name, durationMs, delays, width, height, previewUrl, sourceUrl, loops, status, err} ----
     // 清单从上到下即成片顺序，全部片段合成一个 MP4。status: "wait" | "fail"（导出前预检不可读）
     property var tasks: []
     readonly property int  failCount: tasks.filter(function(t){ return t.status === "fail" }).length
@@ -45,6 +46,33 @@ Item {
     property bool running: false
     property int selectedIndex: -1
 
+    // ---- 看片台：0=单段（选中的 GIF 循环播放）1=成片预览（按清单连播）----
+    property int stageMode: 0
+    // 预览画布与导出同规则（预设等比 / 原始取最大取偶）
+    readonly property var outCanvas: Seq.outputCanvas(resPresets[vsSettings.resIndex], tasks)
+
+    // ---- 清单拖动排序 ----
+    property int dragFrom: -1       // 正在拖的卡片下标；-1 未拖
+    property real dragY: 0          // 指针在 filmCol 坐标系的 y（幽灵卡以此居中）
+    readonly property int dropBefore: dragFrom < 0 ? -1 : Seq.insertBefore(cardCenters(), dragY)
+
+    // 拖到清单上/下缘时自动滚动
+    Timer {
+        id: autoScroll
+        property int dir: 0
+        interval: 16
+        repeat: true
+        running: view.dragFrom >= 0 && dir !== 0
+        onTriggered: {
+            var maxY = Math.max(0, filmFlick.contentHeight - filmFlick.height)
+            var ny = Math.max(0, Math.min(maxY, filmFlick.contentY + dir * 10))
+            var d = ny - filmFlick.contentY
+            if (d === 0) return
+            filmFlick.contentY = ny
+            view.dragY += d   // 指针没动但内容滚了，落点随之移动
+        }
+    }
+
     readonly property var activeTask: {
         if (tasks.length === 0) return null
         var i = selectedIndex >= 0 && selectedIndex < tasks.length ? selectedIndex : tasks.length - 1
@@ -70,10 +98,63 @@ Item {
         }
     }
 
-    function fmtSec(ms) {
-        if (!(ms > 0)) return "—"
-        var s = ms / 1000
-        return (s >= 10 ? s.toFixed(1) : s.toFixed(2)) + "s"
+    function fmtSec(ms) { return Seq.fmtSec(ms) }
+
+    // 各卡片中心 y（filmCol 坐标，原顺序），供拖动落点计算
+    function cardCenters() {
+        var c = []
+        for (var i = 0; i < filmRep.count; i++) {
+            var it = filmRep.itemAt(i)
+            c.push(it ? it.y + it.height / 2 : 0)
+        }
+        return c
+    }
+
+    function beginDrag(i) { dragFrom = i }
+    // y 为指针在 filmCol 中的位置；指针贴近可视区上/下缘时自动滚动
+    function updateDrag(y) {
+        dragY = y
+        var vy = y - filmFlick.contentY
+        autoScroll.dir = vy < 40 ? -1 : vy > filmFlick.height - 40 ? 1 : 0
+    }
+    function endDrag() {
+        var from = dragFrom, to = Seq.targetIndex(from, dropBefore)
+        dragFrom = -1
+        autoScroll.dir = 0
+        // 延后到松手事件处理完再重排：重排会重建全部卡片，含正在发出事件的这张
+        if (from >= 0 && to !== from) Qt.callLater(moveTask, from, to)
+    }
+    function cancelDrag() { dragFrom = -1; autoScroll.dir = 0 }
+
+    function moveTask(from, to) {
+        if (running || from < 0 || from >= tasks.length || to < 0 || to >= tasks.length) return
+        var sel = selectedIndex >= 0 && selectedIndex < tasks.length ? selectedIndex : tasks.length - 1
+        var playingSeg = stageMode === 1 ? seqPlayer.index : -1
+        tasks = Seq.moved(tasks, from, to)
+        selectedIndex = Seq.followIndex(sel, from, to)
+        // 成片预览中：播放器跟着正在播的那段走（到它新位置的段首），清单高亮随之一致
+        if (playingSeg >= 0) {
+            var k = Seq.followIndex(playingSeg, from, to)
+            seqPlayer.seekSegment(k)
+            selectedIndex = k
+        }
+    }
+
+    // 点卡片：选中；成片预览时同时跳到该段开头
+    function selectCard(i) {
+        selectedIndex = i
+        if (stageMode === 1) seqPlayer.seekSegment(i)
+    }
+
+    // 卡片滚入可视区（成片预览时清单跟随播放段）
+    function ensureCardVisible(i) {
+        var it = filmRep.itemAt(i)
+        if (!it) return
+        if (it.y < filmFlick.contentY)
+            filmFlick.contentY = it.y
+        else if (it.y + it.height > filmFlick.contentY + filmFlick.height)
+            filmFlick.contentY = Math.min(it.y + it.height - filmFlick.height,
+                                          filmFlick.contentHeight - filmFlick.height)
     }
 
     function addTask(path) {
@@ -87,6 +168,7 @@ Item {
             path: path,
             name: path.replace(/^.*[\\/]/, ""),
             durationMs: info.durationMs,
+            delays: info.delays,
             width: info.width,
             height: info.height,
             previewUrl: previewUrl,
@@ -121,14 +203,19 @@ Item {
         if (vsSettings.outFolder === "") { toast.show(qsTr("请先选择输出文件夹"), false, ""); return }
         // 预检：添加时读不出 GIF 头尺寸的片段（缺失、损坏或不是 GIF）标红，整片不开工。
         // 不看时长：无延时块的单帧静态 GIF 时长为 N/A 但能正常出片，只是不显示进度
-        var bad = 0
+        var bad = 0, changed = false
         for (var i = 0; i < tasks.length; i++) {
             var ok = tasks[i].width > 0
-            tasks[i].status = ok ? "wait" : "fail"
-            tasks[i].err = ok ? "" : qsTr("无法读取：文件缺失、损坏或不是 GIF")
+            var st = ok ? "wait" : "fail"
+            if (tasks[i].status !== st) {
+                tasks[i].status = st
+                tasks[i].err = ok ? "" : qsTr("无法读取：文件缺失、损坏或不是 GIF")
+                changed = true
+            }
             if (!ok) bad++
         }
-        tasks = tasks.slice()
+        // 状态有变才重赋清单：重赋会重建卡片，成片预览也会回到当前段首
+        if (changed) tasks = tasks.slice()
         if (bad > 0) { toast.show(qsTr("有 %1 段无法读取，移除后再导出").arg(bad), false, ""); return }
 
         var segs = tasks.map(function(t) { return { path: t.path, loops: t.loops, durationMs: t.durationMs } })
@@ -266,6 +353,19 @@ Item {
                                 font.family: Theme.fontMono
                                 font.pixelSize: 10
                             }
+                            // 看片模式：单段循环看选中的 GIF / 成片按清单连播预览（切到成片即从头自动播放）
+                            Segmented {
+                                objectName: "stageModeSwitch"
+                                Layout.preferredWidth: 128
+                                implicitHeight: 28
+                                model: [qsTr("单段"), qsTr("成片")]
+                                currentIndex: view.stageMode
+                                onActivated: function(i) {
+                                    if (i === view.stageMode) return
+                                    view.stageMode = i   // 切到成片时片段挂入播放器，位置归零
+                                    if (i === 1) seqPlayer.play()
+                                }
+                            }
                         }
                         Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.lineSoft }
                     }
@@ -323,15 +423,33 @@ Item {
                             color: "#ffffff"
                             border.width: 1; border.color: Theme.line
                             clip: true
-                            visible: view.activeTask !== null
+                            visible: view.activeTask !== null && view.stageMode === 0
 
                             AnimatedImage {
                                 anchors.fill: parent
                                 anchors.margins: 8
                                 source: view.activeTask ? view.activeTask.sourceUrl : ""
-                                playing: true
+                                playing: frameCard.visible
                                 fillMode: Image.PreserveAspectFit
                                 mipmap: true; cache: false; asynchronous: true
+                            }
+                        }
+
+                        // 成片预览：按清单顺序连播，画面套输出画布比例（黑边与导出一致）
+                        SequencePlayer {
+                            id: seqPlayer
+                            objectName: "seqPlayer"
+                            anchors.fill: stagePad
+                            anchors.margins: 16
+                            visible: view.stageMode === 1 && view.tasks.length > 0
+                            // 单段模式不挂片段，免得每次增删都在后台载入 GIF
+                            segments: view.stageMode === 1 ? view.tasks : []
+                            canvasW: view.outCanvas.w
+                            canvasH: view.outCanvas.h
+                            fit: view.outCanvas.fit
+                            onSegmentEntered: function(i) {
+                                view.selectedIndex = i
+                                view.ensureCardVisible(i)
                             }
                         }
 
@@ -418,6 +536,7 @@ Item {
 
                         ColumnLayout {
                             id: filmCol
+                            objectName: "videoFilmCol"
                             width: filmFlick.width
                             spacing: 10
 
@@ -447,6 +566,7 @@ Item {
                             }
 
                             Repeater {
+                                id: filmRep
                                 model: view.tasks
 
                                 Rectangle {
@@ -459,6 +579,7 @@ Item {
                                     implicitHeight: 208
                                     height: implicitHeight
                                     radius: 20
+                                    opacity: view.dragFrom === index ? 0.35 : 1.0   // 被拖走的原位淡出
                                     color: view.selectedIndex === index ? Theme.panel : Theme.stageBg
                                     border.width: 1
                                     border.color: view.selectedIndex === index ? Qt.rgba(Theme.seal.r, Theme.seal.g, Theme.seal.b, 0.55) : Theme.line
@@ -475,14 +596,30 @@ Item {
                                         color: view.selectedIndex === frame.index ? Theme.seal : "transparent"
                                     }
 
-                                    // 整格点击选中 + 悬停（必须先于可交互子项声明，
+                                    // 整格点击选中 + 按住拖动排序 + 悬停（必须先于可交互子项声明，
                                     // 后声明者在上层会拦截 ±/输入框/删除的鼠标事件）
                                     MouseArea {
                                         id: failMa
                                         anchors.fill: parent
                                         hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: view.selectedIndex = frame.index
+                                        cursorShape: view.dragFrom >= 0 ? Qt.ClosedHandCursor : Qt.PointingHandCursor
+                                        preventStealing: true   // 拖动时不让外层 Flickable 抢走事件去滚动
+                                        property real pressY: 0
+                                        property bool dragged: false
+                                        onPressed: function(mouse) { pressY = mouse.y; dragged = false }
+                                        onPositionChanged: function(mouse) {
+                                            if (!pressed || view.running || view.tasks.length < 2) return
+                                            // 纵向移动超过阈值才算拖动，单击选中不受影响
+                                            if (!dragged && Math.abs(mouse.y - pressY) > 6) {
+                                                dragged = true
+                                                view.beginDrag(frame.index)
+                                            }
+                                            if (dragged)
+                                                view.updateDrag(mapToItem(filmCol, mouse.x, mouse.y).y)
+                                        }
+                                        onReleased: if (dragged) view.endDrag()
+                                        onCanceled: if (dragged) view.cancelDrag()
+                                        onClicked: if (!dragged) view.selectCard(frame.index)
                                     }
 
                                     // 缩略（Fit 完整显示）
@@ -609,6 +746,70 @@ Item {
                                             onClicked: view.removeTask(frame.index)
                                         }
                                     }
+                                }
+                            }
+                        }
+
+                        // 拖动中：插入线（落点在两卡之间；原位时不显示）
+                        Rectangle {
+                            visible: view.dragFrom >= 0 && view.dropBefore !== view.dragFrom
+                                     && view.dropBefore !== view.dragFrom + 1
+                            x: 16
+                            width: filmCol.width - 32
+                            height: 3
+                            radius: 1.5
+                            color: Theme.seal
+                            z: 9
+                            y: {
+                                var k = view.dropBefore, n = filmRep.count
+                                if (k < 0 || n === 0) return 0
+                                if (k < n) {
+                                    var it = filmRep.itemAt(k)
+                                    return it ? it.y - filmCol.spacing / 2 - height / 2 : 0
+                                }
+                                var last = filmRep.itemAt(n - 1)
+                                return last ? last.y + last.height + filmCol.spacing / 2 - height / 2 : 0
+                            }
+                        }
+
+                        // 拖动中：幽灵卡跟手（缩略图 + 名称 + 循环）
+                        Rectangle {
+                            id: dragGhost
+                            readonly property var task: view.dragFrom >= 0 && view.dragFrom < view.tasks.length
+                                                        ? view.tasks[view.dragFrom] : null
+                            visible: task !== null
+                            x: 18
+                            width: filmCol.width - 36
+                            height: 64
+                            y: view.dragY - height / 2
+                            z: 10
+                            radius: Theme.radiusSm
+                            color: Theme.panel
+                            border.width: 1; border.color: Theme.seal
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.margins: 8
+                                spacing: 10
+                                Image {
+                                    Layout.preferredWidth: 48
+                                    Layout.preferredHeight: 48
+                                    source: dragGhost.task ? dragGhost.task.previewUrl : ""
+                                    fillMode: Image.PreserveAspectFit
+                                    mipmap: true
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: dragGhost.task ? dragGhost.task.name : ""
+                                    color: Theme.text
+                                    font.family: Theme.fontMono
+                                    font.pixelSize: 10
+                                    elide: Text.ElideMiddle
+                                }
+                                Text {
+                                    text: dragGhost.task ? "×" + dragGhost.task.loops : ""
+                                    color: Theme.jade
+                                    font.family: Theme.fontMono
+                                    font.pixelSize: 11; font.bold: true
                                 }
                             }
                         }

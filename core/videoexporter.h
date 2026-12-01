@@ -29,7 +29,8 @@ public:
     bool running() const { return m_running; }
     int progress() const { return m_progress; }
 
-    // 探测 GIF：durationMs(失败 -1)、width/height(失败 0)，供界面换算成片时长
+    // 探测 GIF：durationMs(失败 -1)、width/height(失败 0)、delays(逐帧延时毫秒，失败空)，
+    // 供界面换算成片时长、成片预览按真实节奏换帧
     Q_INVOKABLE QVariantMap probeGif(const QString &gifPath) const;
 
     // 抽取第一帧到临时 PNG，返回 file:/// url（同路径有缓存）；失败返回空串。

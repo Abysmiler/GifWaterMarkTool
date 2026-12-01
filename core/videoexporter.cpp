@@ -42,6 +42,10 @@ QVariantMap VideoExporter::probeGif(const QString &gifPath) const
     m.insert(QStringLiteral("durationMs"), gifprobe::durationMs(gifPath));
     m.insert(QStringLiteral("width"), s.width());
     m.insert(QStringLiteral("height"), s.height());
+    QVariantList delays;
+    for (int ms : gifprobe::frameDelaysMs(gifPath))
+        delays.append(ms);
+    m.insert(QStringLiteral("delays"), delays);
     return m;
 }
 

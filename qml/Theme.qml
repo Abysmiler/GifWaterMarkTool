@@ -26,6 +26,8 @@ QtObject {
 
     // ---- 成片预览（与导出补边同色：ffmpeg pad=black）----
     readonly property color matte:      "#000000"
+    // ---- 绿幕底（数字绿幕标准色；须与 core/ffmpegrunner.cpp 导出用的 0x00FF00 一致）----
+    readonly property color chromaGreen: "#00FF00"
 
     // ---- 文字（深板岩，非纯黑）----
     readonly property color text:       "#1E2A33"

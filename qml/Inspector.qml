@@ -15,6 +15,8 @@ Flickable {
 
     // ---- 状态入参（Main 绑定）----
     property bool useTextWater: false
+    property bool noWater: false
+    property bool greenScreen: false
     property string waterPath: ""
     property string textContent: ""
     property int textFontSize: 24
@@ -36,6 +38,8 @@ Flickable {
 
     // ---- 出参信号 ----
     signal useTextWaterRequested(bool v)
+    signal noWaterRequested(bool v)
+    signal greenScreenToggled(bool v)
     signal waterPathRequested()
     signal openWaterFolderRequested()
     signal textContentEdited(string v)
@@ -117,18 +121,34 @@ Flickable {
             title: qsTr("水印")
             subtitle: "WATERMARK"
 
+            // 图片 / 文字 / 无：选「无」保留原图片/文字子模式，切回时还原
             Segmented {
+                objectName: "wmModeSwitch"
                 Layout.fillWidth: true
                 Layout.preferredHeight: 32
-                model: [qsTr("图片"), qsTr("文字")]
-                currentIndex: root.useTextWater ? 1 : 0
-                onActivated: function(i) { root.useTextWaterRequested(i === 1) }
+                model: [qsTr("图片"), qsTr("文字"), qsTr("无")]
+                currentIndex: root.noWater ? 2 : (root.useTextWater ? 1 : 0)
+                onActivated: function(i) {
+                    root.noWaterRequested(i === 2)
+                    if (i < 2) root.useTextWaterRequested(i === 1)
+                }
+            }
+
+            Text {
+                Layout.fillWidth: true
+                visible: root.noWater
+                text: qsTr("不加水印，只按下方导出设置输出；可配合「绿幕背景」")
+                font.family: Theme.fontUI
+                font.pixelSize: 11
+                color: Theme.textFaint
+                wrapMode: Text.WordWrap
             }
 
             // —— 图片模式 ——
             FileChip {
+                objectName: "waterFileChip"
                 Layout.fillWidth: true
-                visible: !root.useTextWater
+                visible: !root.useTextWater && !root.noWater
                 glyph: "PNG"
                 role: qsTr("水印图片")
                 accent: Theme.seal
@@ -142,7 +162,7 @@ Flickable {
             // —— 文字模式 ——
             ColumnLayout {
                 Layout.fillWidth: true
-                visible: root.useTextWater
+                visible: root.useTextWater && !root.noWater
                 spacing: Theme.gap
 
                 Rectangle {
@@ -198,6 +218,7 @@ Flickable {
             // —— 变换（两模式共用透明度；缩放/旋转仅图片）——
             ParamSlider {
                 Layout.fillWidth: true
+                visible: !root.noWater
                 label: qsTr("不透明度")
                 from: 0; to: 1; stepSize: 0.01; factor: 100; unit: "%"
                 value: root.wmOpacity
@@ -205,7 +226,7 @@ Flickable {
             }
             ParamSlider {
                 Layout.fillWidth: true
-                visible: !root.useTextWater
+                visible: !root.useTextWater && !root.noWater
                 label: qsTr("缩放")
                 from: 0.05; to: 5; stepSize: 0.01; factor: 100; unit: "%"
                 value: root.wmScale
@@ -213,7 +234,7 @@ Flickable {
             }
             ParamSlider {
                 Layout.fillWidth: true
-                visible: !root.useTextWater
+                visible: !root.useTextWater && !root.noWater
                 label: qsTr("旋转")
                 from: -180; to: 180; stepSize: 1; factor: 1; unit: "°"
                 value: root.wmRotate
@@ -221,11 +242,13 @@ Flickable {
             }
         }
 
-        HRule {}
+        HRule { visible: !root.noWater }
 
-        // ===== 位置 =====
+        // ===== 位置（无水印时隐藏）=====
         Section {
+            objectName: "positionSection"
             Layout.fillWidth: true
+            visible: !root.noWater
             title: qsTr("位置")
             subtitle: "POSITION · px"
 
@@ -322,6 +345,15 @@ Flickable {
             Layout.fillWidth: true
             title: qsTr("导出")
             subtitle: "EXPORT"
+
+            SwitchRow {
+                objectName: "greenScreenSwitch"
+                Layout.fillWidth: true
+                text: qsTr("绿幕背景")
+                caption: qsTr("透明区域填充纯绿 #00FF00，便于剪辑软件抠像")
+                checked: root.greenScreen
+                onToggled: function(v) { root.greenScreenToggled(v) }
+            }
 
             RowLayout {
                 Layout.fillWidth: true

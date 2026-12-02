@@ -33,6 +33,8 @@ ApplicationWindow {
     property int  ditherMode: 0
     property bool deepOptimize: true
     property bool useTextWater: false
+    property bool noWater: false          // 不加水印（保留 useTextWater 子模式，切回时还原）
+    property bool greenScreen: false      // 绿幕背景（导出参数，不记忆）
     property string textContent: ""
     property int  textFontSize: 24
     property string textColor: "#ffffff"
@@ -98,6 +100,7 @@ ApplicationWindow {
         // 记住上次水印时一并持久化的水印本体
         property string waterPath: ""
         property bool useTextWater: false
+        property bool noWater: false    // 新增键：老配置读到默认 false，即原行为，无需迁移
         property string textContent: ""
         property int textFontSize: 24
         property string textColor: "#ffffff"
@@ -139,6 +142,7 @@ ApplicationWindow {
         if (wmSettings.memoryEnabled) {
             wmSettings.waterPath = window.waterPath
             wmSettings.useTextWater = window.useTextWater
+            wmSettings.noWater = window.noWater
             wmSettings.textContent = window.textContent
             wmSettings.textFontSize = window.textFontSize
             wmSettings.textColor = window.textColor
@@ -180,6 +184,7 @@ ApplicationWindow {
         }
     }
     onUseTextWaterChanged: saveWmMemory()
+    onNoWaterChanged: saveWmMemory()
     onTextContentChanged: saveWmMemory()
     onTextFontSizeChanged: saveWmMemory()
     onTextColorChanged: saveWmMemory()
@@ -217,6 +222,7 @@ ApplicationWindow {
         if (wmSettings.memoryEnabled) {
             _suppressMemorySave = true
             window.useTextWater = wmSettings.useTextWater
+            window.noWater = wmSettings.noWater
             window.textContent = wmSettings.textContent
             window.textFontSize = wmSettings.textFontSize
             window.textColor = wmSettings.textColor
@@ -243,11 +249,11 @@ ApplicationWindow {
     function baseName(p) { return p.replace(/^.*[\\/]/, "") }
 
     readonly property bool canExport: !runner.running && gifPath !== ""
-                                      && (waterPath !== "" || (useTextWater && textContent !== ""))
+                                      && (noWater || waterPath !== "" || (useTextWater && textContent !== ""))
                                       && outPath !== ""
     function exportBlockReason() {
         if (gifPath === "") return qsTr("请先选择 GIF")
-        if (waterPath === "" && !(useTextWater && textContent !== "")) return qsTr("请先设置水印")
+        if (!noWater && waterPath === "" && !(useTextWater && textContent !== "")) return qsTr("请先设置水印")
         if (outPath === "") return qsTr("请先选择导出位置")
         return ""
     }
@@ -328,6 +334,8 @@ ApplicationWindow {
         ditherMode: window.ditherMode
         deepOptimize: window.deepOptimize
         useTextWater: window.useTextWater
+        noWater: window.noWater
+        greenScreen: window.greenScreen
         textContent: window.textContent
         textFontSize: window.textFontSize
         textColor: window.textColor
@@ -405,6 +413,8 @@ ApplicationWindow {
                 wmOpacity: window.wmOpacity
                 wmRotate: window.wmRotate
                 useTextWater: window.useTextWater
+                noWater: window.noWater
+                greenScreen: window.greenScreen
                 textContent: window.textContent
                 textFontSize: window.textFontSize
                 textColor: window.textColor
@@ -563,6 +573,8 @@ ApplicationWindow {
                 id: inspector
                 anchors.fill: parent
                 useTextWater: window.useTextWater
+                noWater: window.noWater
+                greenScreen: window.greenScreen
                 waterPath: window.waterPath
                 textContent: window.textContent
                 textFontSize: window.textFontSize
@@ -583,6 +595,8 @@ ApplicationWindow {
                 canvasChecker: uiSettings.checker
 
                 onUseTextWaterRequested: function(v) { window.useTextWater = v }
+                onNoWaterRequested: function(v) { window.noWater = v }
+                onGreenScreenToggled: function(v) { window.greenScreen = v }
                 onWaterPathRequested: waterDialog.open()
                 onOpenWaterFolderRequested: {
                     if (!runner.openContainingFolder(window.waterPath))
@@ -637,13 +651,15 @@ ApplicationWindow {
                 }
                 Rectangle { Layout.preferredWidth: 1; Layout.preferredHeight: 12; color: Theme.line }
                 Text {
-                    text: window.useTextWater ? qsTr("文字水印") : qsTr("图片水印")
+                    text: (window.noWater ? qsTr("无水印")
+                           : window.useTextWater ? qsTr("文字水印") : qsTr("图片水印"))
+                          + (window.greenScreen ? qsTr(" · 绿幕") : "")
                     color: Theme.textDim
                     font.family: Theme.fontUI
                     font.pixelSize: 11
                 }
                 Text {
-                    visible: preview.gifOrigW > 0
+                    visible: preview.gifOrigW > 0 && !window.noWater
                     text: "@ " + Math.round(preview.gifCenterX) + ", " + Math.round(preview.gifCenterY)
                     color: Theme.textFaint
                     font.family: Theme.fontMono

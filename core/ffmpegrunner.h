@@ -43,6 +43,11 @@ class FFmpegRunner : public QObject {
     Q_PROPERTY(int  textFontSize READ textFontSize WRITE setTextFontSize NOTIFY textFontSizeChanged)
     Q_PROPERTY(QString textColor READ textColor WRITE setTextColor NOTIFY textColorChanged)
 
+    // 不加水印（只做压缩/绿幕）；为 true 时忽略 useTextWater / waterPath
+    Q_PROPERTY(bool noWater READ noWater WRITE setNoWater NOTIFY noWaterChanged)
+    // 绿幕背景：透明区域填纯绿 #00FF00（数字绿幕标准色），输出不再带透明，供剪辑软件抠像
+    Q_PROPERTY(bool greenScreen READ greenScreen WRITE setGreenScreen NOTIFY greenScreenChanged)
+
 public:
     // 导出结束状态（finished 信号的 status 参数）
     enum ExportState { ExportSuccess = 0, ExportFailed = 1, ExportCancelled = 2 };
@@ -93,6 +98,11 @@ public:
     QString textColor() const { return m_textColor; }
     void setTextColor(const QString &v);
 
+    bool noWater() const { return m_noWater; }
+    void setNoWater(bool v);
+    bool greenScreen() const { return m_greenScreen; }
+    void setGreenScreen(bool v);
+
     // 探测当前 gifPath 总时长（毫秒），失败返回 -1（调用方应降级为帧数进度）
     Q_INVOKABLE qint64 totalDurationMs() const;
 
@@ -136,6 +146,8 @@ signals:
     void textContentChanged();
     void textFontSizeChanged();
     void textColorChanged();
+    void noWaterChanged();
+    void greenScreenChanged();
 
     // ok=true 成功；ok=false 时 status 区分 Failed/Cancelled，errorMsg 含排错信息
     void finished(bool ok, int status, const QString &outputPath, const QString &errorMsg);
@@ -145,6 +157,8 @@ signals:
 
 private:
     QString buildFilterComplex() const; // §4.2 锁中心版滤镜图（参数 clamp + 定点格式化）
+    QString textWaterFilter() const;    // 文字水印 drawtext 滤镜（含转义，唯一出处）
+    QString imageWaterChain() const;    // 图片水印预处理链 [1:v]…[wm];
     void setProgress(int pct);
     void setRunning(bool r);
 
@@ -182,6 +196,9 @@ private:
     QString m_textContent;
     int  m_textFontSize = 24;
     QString m_textColor = "#ffffff";
+    bool m_noWater = false;
+    bool m_greenScreen = false;
+    bool m_exportGreen = false;     // 本次导出开工时的绿幕状态快照（gifsicle 参数与滤镜图须一致）
     bool m_running = false;
     bool m_cancelled = false;
 

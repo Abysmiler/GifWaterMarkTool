@@ -69,6 +69,14 @@ void FFmpegRunner::setTextColor(const QString &v)
 {
     if (m_textColor != v) { m_textColor = v; emit textColorChanged(); }
 }
+void FFmpegRunner::setNoWater(bool v)
+{
+    if (m_noWater != v) { m_noWater = v; emit noWaterChanged(); }
+}
+void FFmpegRunner::setGreenScreen(bool v)
+{
+    if (m_greenScreen != v) { m_greenScreen = v; emit greenScreenChanged(); }
+}
 
 qint64 FFmpegRunner::totalDurationMs() const
 {
@@ -82,18 +90,10 @@ QSize FFmpegRunner::gifSize(const QString &gifPath) const
 
 QString FFmpegRunner::buildFilterComplex() const
 {
-    // clamp 防非法滤镜表达式（透明度严格 [0,1]，缩放严格 >0），定点格式化禁科学计数法/本地化逗号
-    const double s  = qBound(0.05, m_wmScale, 10.0);
-    const double a  = m_wmRotate;
-    const double o  = qBound(0.0, m_wmOpacity, 1.0);
-    const double cx = m_wmX;
-    const double cy = m_wmY;
-
-    const QString ss = QString::number(s, 'f', 4);
-    const QString aa = QString::number(a, 'f', 4);
-    const QString oo = QString::number(o, 'f', 4);
-    const QString x  = QString::number(cx, 'f', 2);
-    const QString y  = QString::number(cy, 'f', 2);
+    // clamp 防非法滤镜表达式（透明度严格 [0,1]，缩放严格 >0，见 imageWaterChain / textWaterFilter），
+    // 定点格式化禁科学计数法/本地化逗号
+    const QString x  = QString::number(m_wmX, 'f', 2);
+    const QString y  = QString::number(m_wmY, 'f', 2);
     const int colors[] = { 256, 128, 64, 32 };
     const int maxColors = colors[qBound(0, m_qualityLevel, 3)];
 
@@ -115,34 +115,84 @@ QString FFmpegRunner::buildFilterComplex() const
     default: ditherArg = QStringLiteral("bayer:bayer_scale=3"); break;
     }
 
-    if (m_useTextWater && !m_textContent.isEmpty()) {
-        // 文字水印：drawtext 滤镜
-        QString escaped = m_textContent;
-        escaped.replace(QLatin1Char('\''), QStringLiteral("\\'"));
-        escaped.replace(QLatin1Char(':'), QStringLiteral("\\:"));
-        const QString fs = QString::number(m_textFontSize);
-        const QString alpha = QString::number(qBound(0.0, m_wmOpacity, 1.0), 'f', 2);
-        return QStringLiteral(
-            "%1%2drawtext=text='%3':fontsize=%4:fontcolor=%5@%6:"
-            "x=%7-tw/2:y=%8-th/2%9,"
-            "split=2[a][b];"
-            "[a]palettegen=stats_mode=diff:max_colors=%10[pal];"
-            "[b][pal]paletteuse=new=1:dither=%11[out]"
-        ).arg(head, inLabel, escaped, fs, m_textColor, alpha, x, y, scaleSeg)
-         .arg(maxColors).arg(ditherArg);
+    // 调色板收尾（不含用户文本，单独拼装，避免文字里的 %N 被后续 arg 误替换）
+    const QString paletteTail = QStringLiteral(
+        "split=2[a][b];"
+        "[a]palettegen=stats_mode=diff:max_colors=%1[pal];"
+        "[b][pal]paletteuse=new=1:dither=%2[out]").arg(maxColors).arg(ditherArg);
+    // 内容为空的文字模式沿用老行为走图片分支（老问题：若此时记忆里还有 waterPath，
+    // QML 的 canExport 会放行，而 exportGif 不传第 2 路输入，ffmpeg 报错失败）
+    const bool textWm = !m_noWater && m_useTextWater && !m_textContent.isEmpty();
+    const bool imageWm = !m_noWater && !textWm;
+    const QString imageOverlay = QStringLiteral("[wm]overlay=x=%1-w/2:y=%2-h/2").arg(x, y);
+
+    if (m_greenScreen) {
+        // 绿幕：全程 RGB（不经 yuv420，免得纯绿被色度换算改动）。
+        // ① 先铺纯绿底：透明处成绿；水印再叠在绿底上，半透明水印与绿色正确混合
+        QString g = head + inLabel
+            + QStringLiteral("format=rgba,split[gfg][gbs];"
+                             "[gbs]drawbox=x=0:y=0:w=iw:h=ih:color=0x00FF00:t=fill:replace=1[gbg];"
+                             "[gbg][gfg]overlay=format=rgb,format=rgb24");
+        if (textWm)
+            g += QLatin1Char(',') + textWaterFilter();
+        g += QStringLiteral("[gs];");
+        QString cur = QStringLiteral("[gs]");
+        if (imageWm) {
+            g += imageWaterChain() + cur + imageOverlay + QStringLiteral(":format=rgb[gw];");
+            cur = QStringLiteral("[gw]");
+        }
+        // ② 量化时保住精确纯绿：恰为纯绿的像素临时设透明，映射到调色板预留的透明位（其色值即纯绿），
+        //    不会被抖动。premultiply 把这些透明像素的 RGB 清零——palettegen 会按原 RGB 统计透明像素，
+        //    不清零的话大片背景绿会占出一个不透明的纯绿条目，主体里的近绿色被并进去（实测 32 色并入上千像素）；
+        // ③ 再去掉透明，此时总色数不超过上限，按已知色无抖动精确量化一遍，得到不透明的纯绿底
+        const QString scaleF = m_maxWidth > 0
+            ? QStringLiteral("scale='min(iw,%1)':-2:flags=lanczos,").arg(m_maxWidth)
+            : QString();
+        return g + cur + scaleF + QStringLiteral(
+            "format=rgba,colorkey=0x00FF00:0.01:0,premultiply=inplace=1,format=rgba,split=2[a][b];"
+            "[a]palettegen=stats_mode=diff:max_colors=%1:reserve_transparent=1:transparency_color=0x00FF00[pal];"
+            "[b][pal]paletteuse=new=1:dither=%2,format=rgba,format=rgb24,split=2[c][d];"
+            "[c]palettegen=stats_mode=diff:max_colors=%1:reserve_transparent=0[pal2];"
+            "[d][pal2]paletteuse=new=1:dither=none[out]").arg(maxColors).arg(ditherArg);
     }
 
+    if (m_noWater) {
+        // 无水印：只做压缩段 + 调色板
+        return head + inLabel + (m_maxWidth > 0 ? scaleSeg.mid(1) + QLatin1Char(',') : QString())
+             + paletteTail;
+    }
+
+    if (textWm)
+        return head + inLabel + textWaterFilter() + scaleSeg + QLatin1Char(',') + paletteTail;
+
     // 图像水印
+    return head + imageWaterChain() + inLabel + imageOverlay + scaleSeg
+         + QStringLiteral("[comp];[comp]") + paletteTail;
+}
+
+// 文字水印：drawtext 滤镜（转义唯一出处）
+QString FFmpegRunner::textWaterFilter() const
+{
+    QString escaped = m_textContent;
+    escaped.replace(QLatin1Char('\''), QStringLiteral("\\'"));
+    escaped.replace(QLatin1Char(':'), QStringLiteral("\\:"));
+    const QString fs = QString::number(m_textFontSize);
+    const QString alpha = QString::number(qBound(0.0, m_wmOpacity, 1.0), 'f', 2);
+    return QStringLiteral("drawtext=text='%1':fontsize=%2:fontcolor=%3@%4:x=%5-tw/2:y=%6-th/2")
+        .arg(escaped, fs, m_textColor, alpha,
+             QString::number(m_wmX, 'f', 2), QString::number(m_wmY, 'f', 2));
+}
+
+// 图片水印预处理：缩放 → 旋转（透明填充）→ 透明度，输出 [wm]
+QString FFmpegRunner::imageWaterChain() const
+{
+    const QString ss = QString::number(qBound(0.05, m_wmScale, 10.0), 'f', 4);
+    const QString aa = QString::number(m_wmRotate, 'f', 4);
+    const QString oo = QString::number(qBound(0.0, m_wmOpacity, 1.0), 'f', 4);
     return QStringLiteral(
-        "%1[1:v]scale=iw*%2:ih*%3,"
-        "rotate=%4*PI/180:ow=rotw(%4*PI/180):oh=roth(%4*PI/180):fillcolor=0x00000000,"
-        "format=rgba,colorchannelmixer=aa=%5[wm];"
-        "%6[wm]overlay=x=%7-w/2:y=%8-h/2%9[comp];"
-        "[comp]split=2[a][b];"
-        "[a]palettegen=stats_mode=diff:max_colors=%10[pal];"
-        "[b][pal]paletteuse=new=1:dither=%11[out]"
-    ).arg(head, ss, ss, aa, oo, inLabel, x, y, scaleSeg)
-     .arg(maxColors).arg(ditherArg);
+        "[1:v]scale=iw*%1:ih*%1,"
+        "rotate=%2*PI/180:ow=rotw(%2*PI/180):oh=roth(%2*PI/180):fillcolor=0x00000000,"
+        "format=rgba,colorchannelmixer=aa=%3[wm];").arg(ss, aa, oo);
 }
 
 void FFmpegRunner::exportGif()
@@ -154,7 +204,9 @@ void FFmpegRunner::exportGif()
         emit finished(false, ExportFailed, QString(), QStringLiteral("GIF 文件不存在"));
         return;
     }
-    if (!m_useTextWater && (m_waterPath.isEmpty() || !QFileInfo::exists(m_waterPath))) {
+    // 只有图片水印模式才需要（并作为第 2 路输入传入）水印文件
+    const bool needWaterFile = !m_noWater && !m_useTextWater;
+    if (needWaterFile && (m_waterPath.isEmpty() || !QFileInfo::exists(m_waterPath))) {
         emit finished(false, ExportFailed, QString(), QStringLiteral("水印文件不存在"));
         return;
     }
@@ -169,6 +221,7 @@ void FFmpegRunner::exportGif()
     }
 
     m_totalMs = gifprobe::durationMs(m_gifPath);
+    m_exportGreen = m_greenScreen;
     m_cancelled = false;
     m_stderrBuffer.clear();
     setProgress(0);
@@ -186,7 +239,7 @@ void FFmpegRunner::exportGif()
 
     QStringList args;
     args << QStringLiteral("-y") << QStringLiteral("-i") << m_gifPath;
-    if (!m_useTextWater)
+    if (needWaterFile)
         args << QStringLiteral("-i") << m_waterPath;
     args << QStringLiteral("-filter_complex") << buildFilterComplex()
          << QStringLiteral("-map") << QStringLiteral("[out]")
@@ -366,9 +419,12 @@ void FFmpegRunner::runGifsicle(const QString &gifsicleExe)
     }
     QStringList args;
     args << QStringLiteral("--no-warnings")
-         << QStringLiteral("-O3")         // 最高级别帧间差异优化
-         << QStringLiteral("--lossy=80")  // 有损压缩（肉眼几乎无感）
-         << m_outPath
+         << QStringLiteral("-O3");        // 最高级别帧间差异优化（无损）
+    // 有损压缩（肉眼几乎无感）会改动像素：绿幕下实测会把纯绿背景改成近绿、把主体近绿改成纯绿，
+    // 破坏抠像，故绿幕导出只做无损优化
+    if (!m_exportGreen)
+        args << QStringLiteral("--lossy=80");
+    args << m_outPath
          << QStringLiteral("-o") << m_optPath;
     m_gifsicleProc->setProgram(gifsicleExe);
     m_gifsicleProc->setArguments(args);

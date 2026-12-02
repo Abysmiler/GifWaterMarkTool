@@ -19,6 +19,8 @@ Item {
     property string textContent: ""
     property int textFontSize: 24
     property string textColor: "#ffffff"
+    property bool noWater: false            // 不加水印：台面不画水印、不出把手
+    property bool greenScreen: false        // 绿幕背景：GIF 范围下垫纯绿（与导出一致）
 
     // ---- 预览台底色 ----
     property color canvasColor: "#5E6A74"   // 有 GIF 时的纯色底
@@ -66,8 +68,8 @@ Item {
 
     // ---- 水印显示态（必须有 GIF 才在台面上显示水印，否则空台面会飘着居中水印）----
     readonly property bool hasGif: gifOrigW > 0
-    readonly property bool hasImg: hasGif && waterSource !== "" && !useTextWater && wm.status === Image.Ready
-    readonly property bool hasText: hasGif && useTextWater && textContent !== ""
+    readonly property bool hasImg: hasGif && !noWater && waterSource !== "" && !useTextWater && wm.status === Image.Ready
+    readonly property bool hasText: hasGif && !noWater && useTextWater && textContent !== ""
     readonly property bool hasWm: hasImg || hasText
     readonly property real _wmW: hasImg ? wm.width : (hasText ? textWm.width : 0)
     readonly property real _wmH: hasImg ? wm.height : (hasText ? textWm.height : 0)
@@ -171,6 +173,17 @@ Item {
                         if (((x / s | 0) + (y / s | 0)) % 2 === 0)
                             ctx.fillRect(x, y, s, s)
             }
+        }
+
+        // 绿幕底：只垫在 GIF 显示范围下，透明处露出纯绿（框外仍是所选预览底色）。
+        // 尺寸绑 GIF 实际绘制尺寸，而非 relayout 时缓存的 _gifDisp*（窗口缩放后那组值不会更新）
+        Rectangle {
+            objectName: "greenUnderlay"
+            anchors.centerIn: parent
+            width: gifImg.paintedWidth
+            height: gifImg.paintedHeight
+            color: Theme.chromaGreen
+            visible: root.greenScreen && root.hasGif
         }
 
         // 第一帧底图（坐标系来源）

@@ -51,3 +51,16 @@ if ($LASTEXITCODE -ne 0) { throw '编译失败。' }
 迁移前的构建缓存仍记录旧绝对路径，不能直接复用，也不要全文替换缓存中的路径。旧构建目录与手写测试文件均保留；新的构建目录由本机工具链重新生成。重新构建也会更新开发期 `tools/` 回退路径。
 
 `_shot2.ps1` 按脚本自身位置定位 `deploy_p3/GifWaterMarkTool.exe`，截图保存到 `build/screenshots/`；该脚本会启动并关闭应用，仅在需要截图时手动运行。
+
+## 发版与自动更新
+
+版本号只在 `CMakeLists.txt` 的 `project(... VERSION x.y.z)` 一处；发版前在 `resources/changelog.json` 顶部补一条同版本号（前缀 `v`）的更新日志。然后在项目根目录执行：
+
+```powershell
+# 只构建打包到 build/release/（安装包 zip、latest.json、发布说明），不打 tag、不上传
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\release.ps1 -QtRoot $env:QT_ROOT
+# 确认无误后发布：在 master 上、工作树干净时打 tag、推送并创建 GitHub Release
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\release.ps1 -QtRoot $env:QT_ROOT -Publish
+```
+
+程序启动后每天最多检查一次 GitHub 最新 Release（也可在「设置 → 关于 → 检查更新」手动检查），确认后下载、校验 SHA-256，由随包的 `gwm-updater.exe` 在程序退出后原地替换并重新启动；设置、日志和安装目录里的其他文件不受影响，失败会自动恢复原版本。从开发构建目录运行或安装目录不可写时，只提示并打开发布页。

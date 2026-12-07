@@ -30,6 +30,9 @@ namespace {
 
 const wchar_t *kManifest = L"install-manifest.txt";
 const wchar_t *kBackupDir = L".gwm-backup";
+// 事务标记：开始替换前写入备份目录，完整成功或完整回滚后才删除。
+// 标记仍在 = 上次更新中断或回滚未完成，备份是唯一的恢复副本：主程序启动时不清理，本程序拒绝再次更新。
+const wchar_t *kIncomplete = L"INCOMPLETE";
 
 bool g_quiet = false;
 
@@ -106,13 +109,14 @@ std::wstring sanitize(std::wstring line)
     return line;
 }
 
-// 读清单；文件不存在返回 false（ok=true 表示无清单）；有非法行时 bad 置 true
+// 读清单；文件不存在返回 false；有非法行或重复行（不分大小写）时 bad 置 true
 bool readManifest(const fs::path &file, std::vector<std::wstring> &out, bool &bad)
 {
     bad = false;
     std::ifstream in(file, std::ios::binary);
     if (!in)
         return false;
+    std::set<std::wstring> seen;
     std::string line;
     bool first = true;
     while (std::getline(in, line)) {
@@ -130,6 +134,12 @@ bool readManifest(const fs::path &file, std::vector<std::wstring> &out, bool &ba
                 logLine(L"清单含非法路径：" + w);
                 bad = true;
             }
+            continue;
+        }
+        // 重复项会让第二次替换把刚装好的文件移进备份、覆盖掉原文件的备份，回滚时原件就丢了
+        if (!seen.insert(lower(s)).second) {
+            logLine(L"清单含重复路径：" + s);
+            bad = true;
             continue;
         }
         out.push_back(s);
@@ -286,7 +296,24 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
 
     // 3. 事务：备份目录只放本程序从安装目录移走的文件
     const fs::path backup = target / kBackupDir;
+    const fs::path marker = backup / kIncomplete;
+    if (fs::exists(marker, ec)) {
+        showError(L"上次更新没有完成，旧文件备份仍保留在：\n" + backup.wstring()
+                  + L"\n\n为免覆盖这份备份，本次更新已取消，未做任何改动。请从发布页重新下载安装。");
+        launch(launchExe, target);
+        return 6;
+    }
     fs::remove_all(backup, ec);
+    {
+        fs::create_directories(backup, ec);
+        std::ofstream m(marker, std::ios::binary | std::ios::trunc);
+        m << "gwm-updater transaction in progress\n";
+        if (!m.good()) {
+            showError(L"无法写入更新标记，更新已取消，未做任何改动。");
+            launch(launchExe, target);
+            return 3;
+        }
+    }
     std::vector<Action> done;
     std::wstring err;
     bool ok = true;
@@ -324,6 +351,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
     if (!ok) {
         logLine(L"安装失败：" + err);
         const bool restored = rollback(done);
+        if (restored)
+            fs::remove(marker, ec);   // 已完整复原：备份不再需要，下次启动正常清理
         showError(restored
             ? L"更新失败，已恢复为原来的版本。\n\n原因：" + err
             : L"更新失败，且未能完全恢复原来的版本，请从发布页重新下载安装。\n\n原因：" + err
@@ -335,6 +364,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
     for (const auto &rel : oldFiles)
         if (!newSet.count(lower(rel)))
             pruneEmptyParents((target / rel).parent_path(), target);
+    fs::remove(marker, ec);   // 事务完成
     logLine(L"更新完成，共 " + std::to_wstring(newFiles.size()) + L" 个文件");
     launch(launchExe, target);
     return 0;

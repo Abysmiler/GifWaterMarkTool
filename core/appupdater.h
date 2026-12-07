@@ -69,6 +69,8 @@ public:
 
     // 启动时调用：清理上次更新的残留；版本与上次运行不同则发 justUpdated；到期则静默检查
     Q_INVOKABLE void startup();
+    // delayMs 后执行 startup()。用 C++ 计时器：QML Timer 跟随动画驱动，窗口不出帧（如升级后重启的窗口不在前台）时会停住
+    Q_INVOKABLE void scheduleStartup(int delayMs);
     // 检查更新。silent=true 时失败只记日志、回到 Idle，不打扰用户
     Q_INVOKABLE void check(bool silent = false);
     Q_INVOKABLE void download();

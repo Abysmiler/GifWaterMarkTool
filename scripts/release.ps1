@@ -67,20 +67,35 @@ if ($Notes.Count -eq 0) { Fail "更新日志 $Tag 没有条目" }
 Step "版本 $Tag（$($top.date)），$($Notes.Count) 条说明"
 
 # ---------- 发布前检查（只在 -Publish 时）----------
+$Resume = $false   # tag 已打在当前提交、但上次 Release 没建成：跳过打 tag，直接补建 Release
 if ($Publish) {
     if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { Fail '找不到 GitHub CLI（gh）' }
     $branch = (git rev-parse --abbrev-ref HEAD).Trim()
     if ($branch -ne 'master') { Fail "请在 master 上发布（当前 $branch）" }
-    # Qt Creator 会改写 .qtcreator/ 下的本机配置，不算未提交的代码改动
-    $dirty = @(git status --porcelain --untracked-files=no | Where-Object { $_ -notmatch '\.qtcreator/' })
-    if ($dirty.Count -gt 0) { Fail "有未提交的改动，先提交：`n$($dirty -join "`n")" }
-    git rev-parse -q --verify "refs/tags/$Tag" *> $null
-    if ($LASTEXITCODE -eq 0) { Fail "本地已有 tag $Tag；版本号要往上加" }
-    $remoteTag = git ls-remote --tags origin "refs/tags/$Tag"
-    if ($LASTEXITCODE -ne 0) { Fail '无法访问远端仓库（检查网络/代理）' }
-    if ($remoteTag) { Fail "远端已有 tag $Tag；版本号要往上加" }
+    # 未跟踪文件也算：它们会被打进安装包，tag 指向的提交里却没有。
+    # 只排除本机 IDE 生成物（Qt Creator 的 .qtcreator/、CMake 生成的 .qmlls.ini）
+    $dirty = @(git status --porcelain | Where-Object { $_ -notmatch '\.qtcreator/' -and $_ -notmatch '\.qmlls\.ini$' })
+    if ($dirty.Count -gt 0) { Fail "有未提交（或未跟踪）的改动，先提交或加入 .gitignore：`n$($dirty -join "`n")" }
     gh auth status *> $null
     if ($LASTEXITCODE -ne 0) { Fail 'gh 未登录，先运行 gh auth login' }
+    gh release view $Tag --repo Abysmiler/GifWaterMarkTool *> $null
+    if ($LASTEXITCODE -eq 0) { Fail "GitHub 上已有 $Tag 的 Release；版本号要往上加" }
+
+    $head = (git rev-parse HEAD).Trim()
+    $localTag = git rev-parse -q --verify "refs/tags/$Tag^{commit}"
+    $remote = @(git ls-remote --tags origin "refs/tags/$Tag" "refs/tags/$Tag^{}")
+    if ($LASTEXITCODE -ne 0) { Fail '无法访问远端仓库（检查网络/代理）' }
+    # 附注 tag 取解引用后的提交（^{} 行），轻量 tag 只有一行
+    $remoteCommit = ($remote | Where-Object { $_ -match '\^\{\}$' } | Select-Object -First 1)
+    if (-not $remoteCommit) { $remoteCommit = $remote | Select-Object -First 1 }
+    if ($remoteCommit) { $remoteCommit = ($remoteCommit -split '\s+')[0] }
+    if ($localTag -or $remoteCommit) {
+        if (($localTag -and $localTag.Trim() -ne $head) -or ($remoteCommit -and $remoteCommit -ne $head)) {
+            Fail "tag $Tag 已存在且不指向当前提交；版本号要往上加"
+        }
+        $Resume = $true
+        Write-Host "tag $Tag 已在当前提交上，但还没有 Release：本次只补建 Release" -ForegroundColor Yellow
+    }
 }
 
 # ---------- 构建 ----------
@@ -160,11 +175,15 @@ if (-not $Publish) {
 }
 
 # ---------- 发布 ----------
-Step "打 tag $Tag 并推送"
-Run git @('tag', '-a', $Tag, '-m', "GifWaterMarkTool $Tag")
 Run git @('push', 'origin', 'master')
+if (-not $Resume) {
+    Step "打 tag $Tag 并推送"
+    Run git @('tag', '-a', $Tag, '-m', "GifWaterMarkTool $Tag")
+}
+git rev-parse -q --verify "refs/tags/$Tag" *> $null
+if ($LASTEXITCODE -ne 0) { Run git @('fetch', 'origin', "refs/tags/${Tag}:refs/tags/$Tag") }
 Run git @('push', 'origin', $Tag)
-Step '创建 GitHub Release 并上传'
+Step '创建 GitHub Release 并上传（失败可直接重跑本脚本补建）'
 Run gh @('release', 'create', $Tag, $Zip, (Join-Path $Out 'latest.json'),
          '--title', "GifWaterMarkTool $Tag", '--notes-file', (Join-Path $Out 'release-notes.md'),
          '--verify-tag', '--latest')

@@ -1043,11 +1043,7 @@ ApplicationWindow {
             }
         }
         onJustUpdated: function(from, to) { toast.show(qsTr("已更新到 v%1").arg(to), true, "") }
-    }
-    // 启动后稍等再检查，不拖慢首屏
-    Timer {
-        interval: 2500
-        running: true
-        onTriggered: appUpdater.startup()
+        // 启动后稍等再清理与检查，不拖慢首屏（C++ 计时器，窗口不出帧也照常触发）
+        Component.onCompleted: scheduleStartup(2500)
     }
 }

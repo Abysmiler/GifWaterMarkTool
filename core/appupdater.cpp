@@ -24,6 +24,8 @@ const char *kDefaultBase = "https://github.com/Abysmiler/GifWaterMarkTool/releas
 const char *kManifestName = "install-manifest.txt";
 const char *kMainExe = "GifWaterMarkTool.exe";
 const char *kUpdaterExe = "gwm-updater.exe";
+// gwm-updater 的事务标记（与 updater/main.cpp 的 kIncomplete 对应）：存在说明上次更新中断或回滚未完成
+const char *kIncompleteMarker = "/.gwm-backup/INCOMPLETE";
 const qint64 kMaxPackage = 1024LL * 1024 * 1024;   // 1 GB：防清单写错把磁盘写满
 const qint64 kAutoCheckIntervalMs = 20LL * 3600 * 1000;
 
@@ -98,6 +100,8 @@ QString AppUpdater::installBlockReason() const
 {
     if (!QFileInfo::exists(m_installDir + QLatin1Char('/') + QLatin1String(kManifestName)))
         return tr("当前不是从安装包运行（开发构建），请到发布页下载");
+    if (QFileInfo::exists(m_installDir + QLatin1String(kIncompleteMarker)))
+        return tr("上次更新没有完成，旧文件备份保留在程序目录的 .gwm-backup 里，请到发布页重新下载安装");
     QTemporaryFile probe(m_installDir + QStringLiteral("/.gwm-write-test-XXXXXX"));
     if (!probe.open())
         return tr("程序所在文件夹没有写入权限，请到发布页下载后手动替换");
@@ -192,11 +196,20 @@ QNetworkReply *AppUpdater::get(const QUrl &url, int timeoutMs)
     return m_nam->get(req);
 }
 
+void AppUpdater::scheduleStartup(int delayMs)
+{
+    QTimer::singleShot(qMax(0, delayMs), this, &AppUpdater::startup);
+}
+
 void AppUpdater::startup()
 {
-    // 上次更新留下的工作目录与备份：本次能启动说明已不再需要
+    // 上次更新留下的工作目录与备份：本次能启动说明已不再需要。
+    // 例外：事务标记还在（更新中断或回滚未完成），备份是唯一的恢复副本，保留不删
     QDir(workDir()).removeRecursively();
-    QDir(m_installDir + QStringLiteral("/.gwm-backup")).removeRecursively();
+    if (QFileInfo::exists(m_installDir + QLatin1String(kIncompleteMarker)))
+        qWarning("[update] 上次更新未完成，保留 .gwm-backup 备份；自动更新暂停，需从发布页重新安装");
+    else
+        QDir(m_installDir + QStringLiteral("/.gwm-backup")).removeRecursively();
     const QDir tmp(QDir::tempPath());
     for (const QString &f : tmp.entryList({QStringLiteral("gwm-updater-*.exe")}, QDir::Files))
         QFile::remove(tmp.filePath(f));
@@ -216,6 +229,9 @@ void AppUpdater::startup()
 
 void AppUpdater::check(bool silent)
 {
+    // 自动检查进行中又点了手动检查：不重复请求，但结果改为告知用户
+    if (m_state == Checking && !silent)
+        m_silent = false;
     if (m_state == Checking || m_state == Downloading || m_state == Installing)
         return;
     m_silent = silent;

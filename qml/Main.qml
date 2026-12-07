@@ -743,19 +743,30 @@ ApplicationWindow {
             anchors.topMargin: window.m
             anchors.bottom: parent.bottom
 
-            VideoView { anchors.fill: parent }
+            VideoView { id: videoView; anchors.fill: parent }
         }
 
         // ===== 设置弹窗（毛玻璃，浮于应用之上）=====
         SettingsDialog {
             id: settingsDlg
             appVersion: "v" + Qt.application.version
+            changelog: appUpdater.changelog
+            updateStatus: window.updateStatusText()
+            updateChecking: appUpdater.state === AppUpdater.Checking
             rememberWatermark: wmSettings.memoryEnabled
             deepCompress: prefs.deepCompress
             rememberOutFolder: prefs.rememberOutFolder
             onRememberWatermarkToggled: function(v) { wmSettings.memoryEnabled = v }
             onDeepCompressToggled: function(v) { window.setDeepOptimize(v) }
             onRememberOutFolderToggled: function(v) { prefs.rememberOutFolder = v }
+            onCheckUpdateRequested: window.checkForUpdates()
+        }
+
+        // ===== 更新弹窗（自动检查发现新版、或手动检查出结果时弹出）=====
+        UpdateDialog {
+            id: updateDlg
+            updater: appUpdater
+            busy: runner.running || videoView.running
         }
 
         // ===== 重命名工作台（挂在命令条下方）=====
@@ -995,5 +1006,48 @@ ApplicationWindow {
         id: toast
         anchors.horizontalCenter: parent.horizontalCenter
         onOpenFolderRequested: function(p) { runner.openContainingFolder(p) }
+    }
+
+    // ---- 自动更新 ----
+    property bool _manualUpdateCheck: false   // 手动检查：「已是最新」「出错」也要告诉用户
+    function checkForUpdates() {
+        window._manualUpdateCheck = true
+        if (appUpdater.state === AppUpdater.Available || appUpdater.state === AppUpdater.Ready
+                || appUpdater.state === AppUpdater.Downloading)
+            updateDlg.open()   // 已知有新版：直接打开，不重复请求
+        else
+            appUpdater.check(false)
+    }
+    function updateStatusText() {
+        switch (appUpdater.state) {
+        case AppUpdater.Checking:  return qsTr("正在检查…")
+        case AppUpdater.UpToDate:  return qsTr("已是最新版本")
+        case AppUpdater.Available:
+        case AppUpdater.Downloading:
+        case AppUpdater.Ready:     return qsTr("发现新版本 v%1").arg(appUpdater.latestVersion)
+        case AppUpdater.Error:     return appUpdater.errorString
+        default:                   return qsTr("每天自动检查一次")
+        }
+    }
+    AppUpdater {
+        id: appUpdater
+        onStateChanged: {
+            if (state === AppUpdater.Available && !updateDlg.visible) {
+                updateDlg.open()
+            } else if (state === AppUpdater.UpToDate && window._manualUpdateCheck) {
+                window._manualUpdateCheck = false
+                toast.show(qsTr("已是最新版本 v%1").arg(Qt.application.version), true, "")
+            } else if (state === AppUpdater.Error && window._manualUpdateCheck && !updateDlg.visible) {
+                window._manualUpdateCheck = false
+                updateDlg.open()   // 弹窗里有原因与「打开发布页」
+            }
+        }
+        onJustUpdated: function(from, to) { toast.show(qsTr("已更新到 v%1").arg(to), true, "") }
+    }
+    // 启动后稍等再检查，不拖慢首屏
+    Timer {
+        interval: 2500
+        running: true
+        onTriggered: appUpdater.startup()
     }
 }

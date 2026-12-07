@@ -5,7 +5,7 @@ project(GifWaterMarkTool VERSION 1.1.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(QT_QML_GENERATE_QMLLS_INI ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Quick Qml)
+find_package(Qt6 REQUIRED COMPONENTS Quick Qml Network)
 
 qt_standard_project_setup(REQUIRES 6.5)
 
@@ -30,6 +30,7 @@ qt_add_executable(GifWaterMarkTool
     core/ffmpegrunner.cpp
     core/renamer.cpp
     core/videoexporter.cpp
+    core/appupdater.cpp
     ${GWM_WIN_RC}
 )
 
@@ -60,6 +61,14 @@ qt_add_qml_module(GifWaterMarkTool
         qml/VideoView.qml
         qml/SequencePlayer.qml
         qml/sequence.mjs
+        qml/UpdateDialog.qml
+)
+
+# 更新日志唯一来源：程序内嵌展示（:/gwm/changelog.json），发版脚本也读它生成发布说明
+qt_add_resources(GifWaterMarkTool "gwm_changelog"
+    PREFIX "/gwm"
+    BASE "${CMAKE_CURRENT_SOURCE_DIR}/resources"
+    FILES "${CMAKE_CURRENT_SOURCE_DIR}/resources/changelog.json"
 )
 
 # 窗口/任务栏图标：嵌入 :/icons/appicon.png，main.cpp 里 setWindowIcon
@@ -81,7 +90,7 @@ set_target_properties(GifWaterMarkTool PROPERTIES
 )
 
 target_link_libraries(GifWaterMarkTool
-    PRIVATE Qt6::Quick Qt6::Qml
+    PRIVATE Qt6::Quick Qt6::Qml Qt6::Network
 )
 
 # core/ 头文件：qmltyperegistrar 生成的注册代码用 #include <ffmpegrunner.h> 引用

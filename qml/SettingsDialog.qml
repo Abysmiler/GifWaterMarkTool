@@ -17,54 +17,14 @@ Item {
     property bool deepCompress: true
     property bool rememberOutFolder: true
 
-    // 更新日志（新到旧）。发版时在顶部补一条，版本号须与 CMakeLists.txt 的 project(VERSION) 一致。
-    property var changelog: [
-        { version: "v1.1.0", date: "2026-12-08", items: [
-            "转视频改为整单合成一个视频：清单按顺序、各段按循环次数拼成一个 MP4",
-            "转视频清单支持拖动排序；看片台新增「成片」预览，按导出效果连播、可拖动进度",
-            "水印新增「无」选项；导出新增「绿幕背景」，透明处填充纯绿 #00FF00，便于抠像",
-            "新增自动更新：每天检查一次新版本，一键下载并原地升级，设置不丢失",
-        ]},
-        { version: "v1.0.7", date: "2026-10-17", items: [
-            "重命名升级为独立工作台：与水印、转视频并列，顶部一键切换",
-            "清单支持混合添加：整文件夹或挑选部分文件均可，来源一目了然",
-            "新增文字替换规则：文件名里的字样统一查找替换（如 阿念 → Ann）",
-            "修复默认窗口尺寸下导出按钮被挤出命令条的问题",
-        ]},
-        { version: "v1.0.6", date: "2026-10-14", items: [
-            "新增「转视频」工作台：GIF 批量转 MP4，短 GIF 自动建议循环次数叠成足长视频",
-            "分辨率（默认 1080p）/ 帧率（默认 60fps）/ 画质可调，H.264 兼容微信与浏览器",
-            "逐段导出失败自动隔离并显示原因，支持重试；与水印工作台独立、互不影响",
-        ]},
-        { version: "v1.0.5", date: "2026-09-20", items: [
-            "新增批量重命名：清掉文件名里的时间戳、括号与副本后缀，支持自定义正则",
-            "多文件夹累加处理，改名前逐条预览，失败自动保持原名并给出原因",
-        ]},
-        { version: "v1.0.4", date: "2026-08-30", items: [
-            "文件槽新增右键菜单「打开文件夹」，直接打开文件所在目录",
-            "应用 logo 重设计：「帧 + 印」，点题给 GIF 盖水印，同步更新应用图标",
-            "导出成功反馈改为玉绿对勾章，不再使用应用图标",
-        ]},
-        { version: "v1.0.3", date: "2026-08-29", items: [
-            "GIF 支持多选批量导出：预览与水印设置基于第一张，位置按比例换算到各张尺寸",
-            "导出失败统一弹结果面板：单张失败不再中断队列，支持一键重试失败项",
-            "设置弹窗新增更新日志",
-        ]},
-        { version: "v1.0.2", date: "2026-07-28", items: [
-            "修复升级后水印残留正中默认位置的问题，新增设置版本迁移",
-            "无 GIF 不显示水印、默认位置改右下、位置区双按钮、按钮闪烁修复",
-        ]},
-        { version: "v1.0.1", date: "2026-07-11", items: [
-            "界面改版为浅色毛玻璃风格，新增自绘组件库与应用图标",
-            "新增设置弹窗（记忆水印 / 默认深度压缩 / 记忆导出文件夹）",
-        ]},
-        { version: "v1.0.0", date: "2026-07-05", items: [
-            "首个版本：GIF 图片 / 文字水印，拖拽、缩放、旋转调整",
-            "导出参数可调（分辨率 / 帧率 / 调色板 / 抖动），gifsicle 深度优化",
-        ]},
-    ]
+    // 更新日志（新到旧）：唯一来源 resources/changelog.json，由 Main 经 AppUpdater.changelog 传入。
+    // 发版时在该文件顶部补一条，版本号须与 CMakeLists.txt 的 project(VERSION) 一致（发版脚本会校验）。
+    property var changelog: []
+    property string updateStatus: ""
+    property bool updateChecking: false
 
     signal closed()
+    signal checkUpdateRequested()
     signal rememberWatermarkToggled(bool v)
     signal deepCompressToggled(bool v)
     signal rememberOutFolderToggled(bool v)
@@ -305,6 +265,32 @@ Item {
                                 font.pixelSize: 12
                             }
                             Item { Layout.fillWidth: true }
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 10
+                            Text {
+                                text: qsTr("更新")
+                                color: Theme.textDim
+                                font.family: Theme.fontUI
+                                font.pixelSize: 12
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                text: dlg.updateStatus
+                                color: Theme.textFaint
+                                font.family: Theme.fontUI
+                                font.pixelSize: 11
+                                elide: Text.ElideRight
+                            }
+                            AppButton {
+                                objectName: "checkUpdateButton"
+                                text: dlg.updateChecking ? qsTr("检查中…") : qsTr("检查更新")
+                                kind: "ghost"
+                                implicitHeight: 30
+                                enabled: !dlg.updateChecking
+                                onClicked: dlg.checkUpdateRequested()
+                            }
                         }
                         RowLayout {
                             Layout.fillWidth: true

@@ -39,7 +39,7 @@ int main(int argc, char *argv[])
     g_logFile.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate);
     qInstallMessageHandler(gwmMessageHandler);
 
-    qDebug("==== GifWaterMarkTool v%s 启动 dir=%s ====", GWM_VERSION, qPrintable(app.applicationDirPath()));
+    qDebug("==== GifWaterMarkTool v%s 启动 dir=%s ====", GWM_VERSION, qUtf8Printable(app.applicationDirPath()));
 
     // 窗口 / 任务栏图标（朱砂印章）
     QIcon appIcon(QStringLiteral(":/icons/appicon.png"));

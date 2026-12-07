@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-project(GifWaterMarkTool VERSION 1.0.7 LANGUAGES CXX)
+project(GifWaterMarkTool VERSION 1.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(QT_QML_GENERATE_QMLLS_INI ON)
@@ -90,8 +90,11 @@ target_include_directories(GifWaterMarkTool PRIVATE
 )
 
 # 开发期 ffmpeg.exe 定位：paths.cpp 找不到 exe 同级 tools/ 时回退到源码 tools/
+# 版本号唯一来源：上方 project(VERSION)，经 GWM_VERSION 交给 main.cpp 的 setApplicationVersion，
+# QML 读 Qt.application.version；exe 文件属性的版本由 app.rc.in 取同一值
 target_compile_definitions(GifWaterMarkTool PRIVATE
     SOURCE_TOOLS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tools"
+    GWM_VERSION="${PROJECT_VERSION}"
 )
 
 install(TARGETS GifWaterMarkTool

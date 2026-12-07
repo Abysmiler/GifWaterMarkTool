@@ -12,13 +12,19 @@ Item {
     visible: false
     z: 100
 
-    property string appVersion: "v1.0.7"
+    property string appVersion: ""          // 由 Main 传入（唯一来源：CMake project VERSION）
     property bool rememberWatermark: false
     property bool deepCompress: true
     property bool rememberOutFolder: true
 
-    // 更新日志（新到旧）。发版时在顶部补一条，与 appVersion 同步维护。
+    // 更新日志（新到旧）。发版时在顶部补一条，版本号须与 CMakeLists.txt 的 project(VERSION) 一致。
     property var changelog: [
+        { version: "v1.1.0", date: "2026-12-08", items: [
+            "转视频改为整单合成一个视频：清单按顺序、各段按循环次数拼成一个 MP4",
+            "转视频清单支持拖动排序；看片台新增「成片」预览，按导出效果连播、可拖动进度",
+            "水印新增「无」选项；导出新增「绿幕背景」，透明处填充纯绿 #00FF00，便于抠像",
+            "新增自动更新：每天检查一次新版本，一键下载并原地升级，设置不丢失",
+        ]},
         { version: "v1.0.7", date: "2026-10-17", items: [
             "重命名升级为独立工作台：与水印、转视频并列，顶部一键切换",
             "清单支持混合添加：整文件夹或挑选部分文件均可，来源一目了然",

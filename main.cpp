@@ -32,13 +32,14 @@ static void gwmMessageHandler(QtMsgType type, const QMessageLogContext &ctx, con
 int main(int argc, char *argv[])
 {
     QGuiApplication app(argc, argv);
+    QCoreApplication::setApplicationVersion(QStringLiteral(GWM_VERSION));   // 来自 CMake project(VERSION)
 
     // 打开日志（覆盖模式：每次启动只保留最新一次运行）
     g_logFile.setFileName(app.applicationDirPath() + QStringLiteral("/gwm.log"));
     g_logFile.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate);
     qInstallMessageHandler(gwmMessageHandler);
 
-    qDebug("==== GifWaterMarkTool 启动 dir=%s ====", qPrintable(app.applicationDirPath()));
+    qDebug("==== GifWaterMarkTool v%s 启动 dir=%s ====", GWM_VERSION, qPrintable(app.applicationDirPath()));
 
     // 窗口 / 任务栏图标（朱砂印章）
     QIcon appIcon(QStringLiteral(":/icons/appicon.png"));

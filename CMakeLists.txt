@@ -102,3 +102,14 @@ install(TARGETS GifWaterMarkTool
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
 )
+
+# 原地升级助手：纯 Win32、静态链接（从临时目录运行，不能依赖安装目录里的 Qt / MinGW dll），
+# 构建产物与主程序同目录，随安装包分发；由 AppUpdater 复制到临时目录后启动
+if (WIN32)
+    add_executable(gwm-updater WIN32 updater/main.cpp)
+    target_compile_definitions(gwm-updater PRIVATE UNICODE _UNICODE)
+    if (MINGW)
+        target_link_options(gwm-updater PRIVATE -municode -static)
+    endif()
+    add_dependencies(GifWaterMarkTool gwm-updater)
+endif()

@@ -161,10 +161,12 @@ Item {
             visible: root.greenScreen && root.hasGif
         }
 
-        // 第一帧底图（坐标系来源）
+        // 第一帧底图（坐标系来源）。预览帧总写到同一个临时 PNG（同一 URL），
+        // 必须关缓存，否则换一张尺寸不同的 GIF 会读到上一张的像素和尺寸
         Image {
             id: gifImg
             source: root.previewSource
+            cache: false
             anchors.fill: parent
             fillMode: Image.PreserveAspectFit
             visible: status === Image.Ready && !gifAnim.visible

@@ -35,6 +35,20 @@ QString reserveOutPath(const QString &path)
 
 VideoExporter::VideoExporter(QObject *parent) : QObject(parent) {}
 
+VideoExporter::~VideoExporter()
+{
+    // 走到 ~QObject 时信号连接已断开，onFinished 的删除不会执行，所以在这里自己收尾
+    if (!m_running)
+        return;
+    if (m_proc && m_proc->state() != QProcess::NotRunning) {
+        m_proc->disconnect(this);
+        m_proc->kill();
+        m_proc->waitForFinished(3000);   // 等进程退出、释放文件句柄，才删得掉
+    }
+    QFile::remove(m_outPath);   // reserveOutPath 本次新建的占位文件，不会是已有文件
+    clearGraphFile();
+}
+
 QVariantMap VideoExporter::probeGif(const QString &gifPath) const
 {
     QVariantMap m;

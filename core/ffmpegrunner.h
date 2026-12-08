@@ -54,6 +54,8 @@ public:
     Q_ENUM(ExportState)
 
     explicit FFmpegRunner(QObject *parent = nullptr);
+    // 导出中被销毁（如导出时关闭程序）：结束 ffmpeg/gifsicle 并删掉本次写出的文件
+    ~FFmpegRunner() override;
 
     QString gifPath() const { return m_gifPath; }
     QString waterPath() const { return m_waterPath; }
@@ -169,6 +171,7 @@ private:
     // gifsicle 后处理（ffmpeg 成功后按需启动）
     void runGifsicle(const QString &gifsicleExe);
     void onGifsicleFinished(int exitCode, QProcess::ExitStatus exitStatus);
+    void removePartialOutput();   // 删本次导出写出的半成品（导出前就存在的文件不删）
 
     QProcess *m_proc = nullptr;
     QProcess *m_previewProc = nullptr;   // 异步预览专用（独立于导出 pipeline）
@@ -177,7 +180,9 @@ private:
     QString m_gifPath;
     QString m_waterPath;
     QString m_outPath;
-    QString m_optPath;          // gifsicle 优化输出临时文件（m_outPath + ".opt.gif"）
+    QString m_runOutPath;       // 本次导出开工时的输出路径快照（导出中 outPath 属性再变也不影响收尾）
+    bool m_runOutPreexisted = false;   // 开工前该文件已存在（用户选择了覆盖）：取消/失败时不删
+    QString m_optPath;          // gifsicle 优化输出临时文件（m_runOutPath + ".opt.gif"）
 
     double m_wmX = 0.0;
     double m_wmY = 0.0;

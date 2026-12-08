@@ -13,6 +13,29 @@
 
 FFmpegRunner::FFmpegRunner(QObject *parent) : QObject(parent) {}
 
+FFmpegRunner::~FFmpegRunner()
+{
+    // 走到 ~QObject 时信号连接已断开，onFinished 等收尾不会再执行，所以在这里自己收尾
+    if (!m_running)
+        return;
+    for (QProcess *p : {m_proc, m_gifsicleProc}) {
+        if (p && p->state() != QProcess::NotRunning) {
+            p->disconnect(this);
+            p->kill();
+            p->waitForFinished(3000);   // 等进程退出、释放文件句柄，才删得掉
+        }
+    }
+    if (!m_optPath.isEmpty())
+        QFile::remove(m_optPath);
+    removePartialOutput();
+}
+
+void FFmpegRunner::removePartialOutput()
+{
+    if (!m_runOutPreexisted && !m_runOutPath.isEmpty())
+        QFile::remove(m_runOutPath);
+}
+
 // ---- paths ----
 void FFmpegRunner::setGifPath(const QString &v)   { if (m_gifPath != v)   { m_gifPath = v;   emit gifPathChanged(); } }
 void FFmpegRunner::setWaterPath(const QString &v) { if (m_waterPath != v) { m_waterPath = v; emit waterPathChanged(); } }
@@ -239,6 +262,9 @@ void FFmpegRunner::exportGif()
 
     m_totalMs = gifprobe::durationMs(m_gifPath);
     m_exportGreen = m_greenScreen;
+    m_runOutPath = m_outPath;
+    m_runOutPreexisted = QFileInfo::exists(m_runOutPath);
+    m_optPath.clear();
     m_cancelled = false;
     m_stderrBuffer.clear();
     setProgress(0);
@@ -262,7 +288,7 @@ void FFmpegRunner::exportGif()
          << QStringLiteral("-map") << QStringLiteral("[out]")
          << QStringLiteral("-progress") << QStringLiteral("pipe:1")
          << QStringLiteral("-nostats")
-         << m_outPath;
+         << m_runOutPath;
     m_proc->setProgram(ff);
     m_proc->setArguments(args);
     m_proc->start();
@@ -397,19 +423,21 @@ void FFmpegRunner::onReadyReadStandardError()
 
 void FFmpegRunner::onFinished(int exitCode, QProcess::ExitStatus)
 {
-    const bool produced = QFileInfo::exists(m_outPath);
+    const bool produced = QFileInfo::exists(m_runOutPath);
 
     if (m_cancelled) {
+        removePartialOutput();
         setRunning(false);
-        emit finished(false, ExportCancelled, m_outPath, QStringLiteral("已取消"));
+        emit finished(false, ExportCancelled, m_runOutPath, QStringLiteral("已取消"));
     } else if (exitCode != 0 || !produced) {
+        removePartialOutput();
         setRunning(false);
         // ffmpeg 的日志是 UTF-8；截尾可能切在多字节字符中间，跳过开头的续字节
         QByteArray raw = m_stderrBuffer.right(600);
         while (!raw.isEmpty() && (uchar(raw.at(0)) & 0xC0) == 0x80)
             raw.remove(0, 1);
         const QString tail = QString::fromUtf8(raw);
-        emit finished(false, ExportFailed, m_outPath,
+        emit finished(false, ExportFailed, m_runOutPath,
                       QStringLiteral("导出失败 (exit %1)\n%2").arg(exitCode).arg(tail));
     } else {
         // ffmpeg 成功；按需跑 gifsicle 后处理（保持 running）
@@ -423,14 +451,14 @@ void FFmpegRunner::onFinished(int exitCode, QProcess::ExitStatus)
             }
         }
         setRunning(false);
-        emit finished(true, ExportSuccess, m_outPath, QString());
+        emit finished(true, ExportSuccess, m_runOutPath, QString());
     }
     m_stderrBuffer.clear();
 }
 
 void FFmpegRunner::runGifsicle(const QString &gifsicleExe)
 {
-    m_optPath = m_outPath + QStringLiteral(".opt.gif");
+    m_optPath = m_runOutPath + QStringLiteral(".opt.gif");
     QFile::remove(m_optPath);  // 清理上次残留
 
     if (!m_gifsicleProc) {
@@ -445,7 +473,7 @@ void FFmpegRunner::runGifsicle(const QString &gifsicleExe)
     // 破坏抠像，故绿幕导出只做无损优化
     if (!m_exportGreen)
         args << QStringLiteral("--lossy=80");
-    args << m_outPath
+    args << m_runOutPath
          << QStringLiteral("-o") << m_optPath;
     m_gifsicleProc->setProgram(gifsicleExe);
     m_gifsicleProc->setArguments(args);
@@ -454,19 +482,27 @@ void FFmpegRunner::runGifsicle(const QString &gifsicleExe)
 
 void FFmpegRunner::onGifsicleFinished(int exitCode, QProcess::ExitStatus)
 {
+    if (m_cancelled) {
+        // 深度压缩阶段被取消：整次导出作废（原先会落到下面的「降级成功」分支，被报成导出完成）
+        QFile::remove(m_optPath);
+        removePartialOutput();
+        setRunning(false);
+        emit finished(false, ExportCancelled, m_runOutPath, QStringLiteral("已取消"));
+        return;
+    }
     setRunning(false);
     const bool optOk = (exitCode == 0 && QFileInfo::exists(m_optPath));
     if (optOk) {
-        QFile::remove(m_outPath);
-        if (QFile::rename(m_optPath, m_outPath)) {
-            emit finished(true, ExportSuccess, m_outPath, QString());
+        QFile::remove(m_runOutPath);
+        if (QFile::rename(m_optPath, m_runOutPath)) {
+            emit finished(true, ExportSuccess, m_runOutPath, QString());
             return;
         }
     }
     // gifsicle 失败或 rename 失败：清理临时，降级用 ffmpeg 输出（仍算成功）
     QFile::remove(m_optPath);
-    emit finished(true, ExportSuccess, m_outPath,
-                  QFileInfo::exists(m_outPath)
+    emit finished(true, ExportSuccess, m_runOutPath,
+                  QFileInfo::exists(m_runOutPath)
                       ? QStringLiteral("（gifsicle 优化未生效，已用未优化版本）")
                       : QString());
 }

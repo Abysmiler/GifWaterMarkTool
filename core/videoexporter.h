@@ -25,6 +25,8 @@ public:
     Q_ENUM(ExportState)
 
     explicit VideoExporter(QObject *parent = nullptr);
+    // 导出中被销毁（如导出时关闭程序）：结束 ffmpeg 并删掉占位的半成品与临时滤镜文件
+    ~VideoExporter() override;
 
     bool running() const { return m_running; }
     int progress() const { return m_progress; }

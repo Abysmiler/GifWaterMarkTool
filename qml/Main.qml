@@ -190,18 +190,24 @@ ApplicationWindow {
     onTextColorChanged: saveWmMemory()
 
     function onPreviewReady() {
-        _suppressMemorySave = false
         if (_restorePending && preview.gifOrigW > 0) {
             _restorePending = false
-            window.wmScale = wmSettings.scale
-            window.wmOpacity = wmSettings.opacity
-            window.wmRotate = wmSettings.rotate
-            preview.restorePosition(wmSettings.posXRatio, wmSettings.posYRatio)
+            // 恢复期间保持「不落盘」，全部恢复完再保存一次：设 wmScale 等会触发 saveWmMemory，
+            // 若先放开保存，会把 relayout 刚放的正中位置写进 posX/YRatio，接着读到的就不是记忆值了
+            const mem = { scale: wmSettings.scale, opacity: wmSettings.opacity, rotate: wmSettings.rotate,
+                          x: wmSettings.posXRatio, y: wmSettings.posYRatio }
+            window.wmScale = mem.scale
+            window.wmOpacity = mem.opacity
+            window.wmRotate = mem.rotate
+            preview.restorePosition(mem.x, mem.y)
+            _suppressMemorySave = false
             saveWmMemory()
-        } else if (preview.gifOrigW > 0) {
+        } else {
+            _suppressMemorySave = false
             // 不记位置时，GIF 加载后水印落到默认位置（右下）
-            preview.setGifPosition(preview.gifOrigW * window.defPosXRatio,
-                                   preview.gifOrigH * window.defPosYRatio)
+            if (preview.gifOrigW > 0)
+                preview.setGifPosition(preview.gifOrigW * window.defPosXRatio,
+                                       preview.gifOrigH * window.defPosYRatio)
         }
     }
 

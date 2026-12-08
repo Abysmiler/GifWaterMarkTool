@@ -170,15 +170,29 @@ QString FFmpegRunner::buildFilterComplex() const
          + QStringLiteral("[comp];[comp]") + paletteTail;
 }
 
-// 文字水印：drawtext 滤镜（转义唯一出处）
+// 文字水印：drawtext 滤镜（转义唯一出处）。
+// ffmpeg 对这段文字解析两层，每层都按 av_get_token 规则：反斜杠转义下一个字符、首尾空白被裁掉。
+//   ① 滤镜选项层（key=value:…）：值里的 \ ' : 和空白要转义（空白转义后首尾空格才保得住）；
+//   ② 滤镜图层（[…]、逗号分隔滤镜、分号分隔链）：整段选项串里的 \ ' [ ] , ; 再转义一次。
+// 再加 expansion=none：% 不再触发 %{…} 展开，用户输入什么就画什么，与预览一致。
 QString FFmpegRunner::textWaterFilter() const
 {
-    QString escaped = m_textContent;
-    escaped.replace(QLatin1Char('\''), QStringLiteral("\\'"));
-    escaped.replace(QLatin1Char(':'), QStringLiteral("\\:"));
+    QString opt;
+    for (const QChar c : m_textContent) {
+        if (c == QLatin1Char('\\') || c == QLatin1Char('\'') || c == QLatin1Char(':') || c.isSpace())
+            opt += QLatin1Char('\\');
+        opt += c;
+    }
+    QString escaped;
+    for (const QChar c : opt) {
+        if (c == QLatin1Char('\\') || c == QLatin1Char('\'') || c == QLatin1Char('[')
+                || c == QLatin1Char(']') || c == QLatin1Char(',') || c == QLatin1Char(';'))
+            escaped += QLatin1Char('\\');
+        escaped += c;
+    }
     const QString fs = QString::number(m_textFontSize);
     const QString alpha = QString::number(qBound(0.0, m_wmOpacity, 1.0), 'f', 2);
-    return QStringLiteral("drawtext=text='%1':fontsize=%2:fontcolor=%3@%4:x=%5-tw/2:y=%6-th/2")
+    return QStringLiteral("drawtext=text=%1:expansion=none:fontsize=%2:fontcolor=%3@%4:x=%5-tw/2:y=%6-th/2")
         .arg(escaped, fs, m_textColor, alpha,
              QString::number(m_wmX, 'f', 2), QString::number(m_wmY, 'f', 2));
 }

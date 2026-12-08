@@ -120,10 +120,9 @@ QString FFmpegRunner::buildFilterComplex() const
         "split=2[a][b];"
         "[a]palettegen=stats_mode=diff:max_colors=%1[pal];"
         "[b][pal]paletteuse=new=1:dither=%2[out]").arg(maxColors).arg(ditherArg);
-    // 内容为空的文字模式沿用老行为走图片分支（老问题：若此时记忆里还有 waterPath，
-    // QML 的 canExport 会放行，而 exportGif 不传第 2 路输入，ffmpeg 报错失败）
-    const bool textWm = !m_noWater && m_useTextWater && !m_textContent.isEmpty();
-    const bool imageWm = !m_noWater && !textWm;
+    // 文字模式只走 drawtext（文字为空由 exportGif 拦下）；图片模式才引用第 2 路输入 [1:v]
+    const bool textWm = !m_noWater && m_useTextWater;
+    const bool imageWm = !m_noWater && !m_useTextWater;
     const QString imageOverlay = QStringLiteral("[wm]overlay=x=%1-w/2:y=%2-h/2").arg(x, y);
 
     if (m_greenScreen) {
@@ -222,6 +221,10 @@ void FFmpegRunner::exportGif()
     const bool needWaterFile = !m_noWater && !m_useTextWater;
     if (needWaterFile && (m_waterPath.isEmpty() || !QFileInfo::exists(m_waterPath))) {
         emit finished(false, ExportFailed, QString(), QStringLiteral("水印文件不存在"));
+        return;
+    }
+    if (!m_noWater && m_useTextWater && m_textContent.isEmpty()) {
+        emit finished(false, ExportFailed, QString(), QStringLiteral("请先输入水印文字"));
         return;
     }
     if (m_outPath.isEmpty()) {

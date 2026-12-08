@@ -248,12 +248,13 @@ ApplicationWindow {
     }
     function baseName(p) { return p.replace(/^.*[\\/]/, "") }
 
-    readonly property bool canExport: !runner.running && gifPath !== ""
-                                      && (noWater || waterPath !== "" || (useTextWater && textContent !== ""))
-                                      && outPath !== ""
+    // 水印是否就绪：按当前模式判断（文字模式只看文字，图片模式只看图片；记忆里残留的另一种不算数）
+    readonly property bool watermarkReady: noWater || (useTextWater ? textContent !== "" : waterPath !== "")
+    readonly property bool canExport: !runner.running && gifPath !== "" && watermarkReady && outPath !== ""
     function exportBlockReason() {
         if (gifPath === "") return qsTr("请先选择 GIF")
-        if (!noWater && waterPath === "" && !(useTextWater && textContent !== "")) return qsTr("请先设置水印")
+        if (!noWater && useTextWater && textContent === "") return qsTr("请先输入水印文字")
+        if (!watermarkReady) return qsTr("请先设置水印")
         if (outPath === "") return qsTr("请先选择导出位置")
         return ""
     }

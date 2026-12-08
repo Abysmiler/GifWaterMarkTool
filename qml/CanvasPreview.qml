@@ -51,18 +51,15 @@ Item {
     readonly property real _boxX: _availX + (_availW - _boxW) / 2
     readonly property real _boxY: _availY + (_availH - _boxH) / 2
 
-    // ---- GIF 在框内布局 ----
-    property real _fitScale: 1.0
-    property real _gifDispW: 0
-    property real _gifDispH: 0
+    // ---- GIF 在框内布局（随台面尺寸实时换算，与 gifImg 的 PreserveAspectFit 一致）----
+    readonly property real _fitScale: gifOrigW > 0 && gifOrigH > 0
+                                      ? Math.min(_boxW / gifOrigW, _boxH / gifOrigH) : 1.0
+    readonly property real _gifDispW: gifOrigW * _fitScale
+    readonly property real _gifDispH: gifOrigH * _fitScale
     readonly property real _gifDispX: (_boxW - _gifDispW) / 2
     readonly property real _gifDispY: (_boxH - _gifDispH) / 2
 
-    // ---- 水印中心（相对预览框）----
-    property real wmCx: _boxW / 2
-    property real wmCy: _boxH / 2
-
-    // ---- GIF 像素坐标（导出用）----
+    // ---- 水印中心：GIF 原图像素坐标（唯一数据源，导出直接用；屏幕位置由它换算，窗口缩放不会错位）----
     property real gifCenterX: 0
     property real gifCenterY: 0
 
@@ -74,50 +71,28 @@ Item {
     readonly property real _wmW: hasImg ? wm.width : (hasText ? textWm.width : 0)
     readonly property real _wmH: hasImg ? wm.height : (hasText ? textWm.height : 0)
     readonly property real _selRot: hasImg ? wmRotate : 0
-    readonly property real _cx: _boxX + wmCx
-    readonly property real _cy: _boxY + wmCy
-
-    function updateCenterCoords() {
-        if (gifOrigW > 0 && _gifDispW > 0) {
-            gifCenterX = (wmCx - _gifDispX) / _fitScale
-            gifCenterY = (wmCy - _gifDispY) / _fitScale
-        }
-    }
-    onWmCxChanged: updateCenterCoords()
-    onWmCyChanged: updateCenterCoords()
-
-    onWidthChanged: {
-        if (gifOrigW > 0 && _gifDispW > 0) { wmCx = gifCenterX * _fitScale + _gifDispX; updateCenterCoords() }
-    }
-    onHeightChanged: {
-        if (gifOrigH > 0 && _gifDispH > 0) { wmCy = gifCenterY * _fitScale + _gifDispY; updateCenterCoords() }
-    }
+    readonly property real _cx: _boxX + _gifDispX + gifCenterX * _fitScale
+    readonly property real _cy: _boxY + _gifDispY + gifCenterY * _fitScale
 
     function relayout() {
-        if (gifOrigW <= 0 || gifOrigH <= 0 || _boxW <= 0 || _boxH <= 0) return
-        _fitScale = Math.min(_boxW / gifOrigW, _boxH / gifOrigH)
-        _gifDispW = gifOrigW * _fitScale
-        _gifDispH = gifOrigH * _fitScale
-        wmCx = _gifDispX + _gifDispW / 2
-        wmCy = _gifDispY + _gifDispH / 2
-        updateCenterCoords()
+        if (gifOrigW <= 0 || gifOrigH <= 0) return
+        gifCenterX = gifOrigW / 2
+        gifCenterY = gifOrigH / 2
         previewReady()
     }
     function setGifPosition(gx, gy) {
         if (gifOrigW <= 0 || gifOrigH <= 0) return
-        wmCx = _gifDispX + (gx / gifOrigW) * _gifDispW
-        wmCy = _gifDispY + (gy / gifOrigH) * _gifDispH
-        updateCenterCoords()
+        gifCenterX = gx
+        gifCenterY = gy
     }
     function restorePosition(xRatio, yRatio) {
         if (gifOrigW <= 0 || gifOrigH <= 0) return
-        wmCx = _gifDispX + xRatio * _gifDispW
-        wmCy = _gifDispY + yRatio * _gifDispH
-        updateCenterCoords()
+        gifCenterX = xRatio * gifOrigW
+        gifCenterY = yRatio * gifOrigH
     }
     onPreviewSourceChanged: {
-        gifOrigW = 0; gifOrigH = 0; _gifDispW = 0; _gifDispH = 0
-        _fitScale = 1.0; gifCenterX = 0; gifCenterY = 0
+        gifOrigW = 0; gifOrigH = 0
+        gifCenterX = 0; gifCenterY = 0
     }
 
     // ---- 台面底（透明，露出 Main 的发光地面）----
@@ -293,8 +268,9 @@ Item {
         }
         onPositionChanged: function(mouse) {
             if (dragging) {
-                root.wmCx += (mouse.x - lastX)
-                root.wmCy += (mouse.y - lastY)
+                // 屏幕位移换算回原图像素
+                root.gifCenterX += (mouse.x - lastX) / root._fitScale
+                root.gifCenterY += (mouse.y - lastY) / root._fitScale
                 lastX = mouse.x; lastY = mouse.y
             }
         }

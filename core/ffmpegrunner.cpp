@@ -192,15 +192,14 @@ QString FFmpegRunner::buildFilterComplex() const
          + QStringLiteral("[comp];[comp]") + paletteTail;
 }
 
-// 文字水印：drawtext 滤镜（转义唯一出处）。
-// ffmpeg 对这段文字解析两层，每层都按 av_get_token 规则：反斜杠转义下一个字符、首尾空白被裁掉。
+// drawtext 选项值的转义（唯一出处，文字和字体路径都用它）。
+// ffmpeg 对滤镜描述解析两层，每层都按 av_get_token 规则：反斜杠转义下一个字符、首尾空白被裁掉。
 //   ① 滤镜选项层（key=value:…）：值里的 \ ' : 和空白要转义（空白转义后首尾空格才保得住）；
 //   ② 滤镜图层（[…]、逗号分隔滤镜、分号分隔链）：整段选项串里的 \ ' [ ] , ; 再转义一次。
-// 再加 expansion=none：% 不再触发 %{…} 展开，用户输入什么就画什么，与预览一致。
-QString FFmpegRunner::textWaterFilter() const
+static QString escapeDrawtextValue(const QString &value)
 {
     QString opt;
-    for (const QChar c : m_textContent) {
+    for (const QChar c : value) {
         if (c == QLatin1Char('\\') || c == QLatin1Char('\'') || c == QLatin1Char(':') || c.isSpace())
             opt += QLatin1Char('\\');
         opt += c;
@@ -212,10 +211,33 @@ QString FFmpegRunner::textWaterFilter() const
             escaped += QLatin1Char('\\');
         escaped += c;
     }
+    return escaped;
+}
+
+// 文字水印字体：与预览（Theme.fontUI = 微软雅黑 UI）同一套字形。随包 ffmpeg 没有 fontconfig 配置，
+// 不指定字体时退回一款不含中文的字体，中文全成方框。找不到雅黑（极老系统）就不指定，保持原行为
+static QString drawtextFontFile()
+{
+    const QString fonts = QDir::fromNativeSeparators(qEnvironmentVariable("WINDIR", QStringLiteral("C:/Windows")))
+                        + QStringLiteral("/Fonts/");
+    for (const char *name : {"msyh.ttc", "msyh.ttf"}) {
+        const QString p = fonts + QLatin1String(name);
+        if (QFileInfo::exists(p))
+            return p;
+    }
+    return QString();
+}
+
+// 文字水印：drawtext 滤镜。expansion=none：% 不再触发 %{…} 展开，输入什么就画什么
+QString FFmpegRunner::textWaterFilter() const
+{
+    const QString font = drawtextFontFile();
+    const QString fontOpt = font.isEmpty() ? QString()
+                          : QStringLiteral(":fontfile=") + escapeDrawtextValue(font);
     const QString fs = QString::number(m_textFontSize);
     const QString alpha = QString::number(qBound(0.0, m_wmOpacity, 1.0), 'f', 2);
-    return QStringLiteral("drawtext=text=%1:expansion=none:fontsize=%2:fontcolor=%3@%4:x=%5-tw/2:y=%6-th/2")
-        .arg(escaped, fs, m_textColor, alpha,
+    return QStringLiteral("drawtext=text=%1:expansion=none%2:fontsize=%3:fontcolor=%4@%5:x=%6-tw/2:y=%7-th/2")
+        .arg(escapeDrawtextValue(m_textContent), fontOpt, fs, m_textColor, alpha,
              QString::number(m_wmX, 'f', 2), QString::number(m_wmY, 'f', 2));
 }
 

@@ -20,8 +20,8 @@ qint64 durationMs(const QString &gifPath)
     if (!proc.waitForFinished(5000))
         return -1;
 
-    const QString out = QString::fromLocal8Bit(proc.readAllStandardError())
-                      + QString::fromLocal8Bit(proc.readAllStandardOutput());
+    const QString out = QString::fromUtf8(proc.readAllStandardError())
+                      + QString::fromUtf8(proc.readAllStandardOutput());
 
     static const QRegularExpression re(
         QStringLiteral("Duration:\\s*(\\d+):(\\d+):(\\d+(?:\\.\\d+)?)"));

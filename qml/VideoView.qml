@@ -585,7 +585,6 @@ Item {
                                     border.color: view.selectedIndex === index ? Qt.rgba(Theme.seal.r, Theme.seal.g, Theme.seal.b, 0.55) : Theme.line
                                     Behavior on border.color { ColorAnimation { duration: Theme.quick } }
                                     Behavior on color { ColorAnimation { duration: Theme.quick } }
-                                    Behavior on color { ColorAnimation { duration: Theme.quick } }
 
                                     // 选中左竖条
                                     Rectangle {

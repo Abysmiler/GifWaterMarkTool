@@ -358,7 +358,7 @@ void FFmpegRunner::requestPreviewAsync(const QString &gifPath)
 void FFmpegRunner::onReadyReadStandardOutput()
 {
     while (m_proc->canReadLine()) {
-        const QString line = QString::fromLocal8Bit(m_proc->readLine()).trimmed();
+        const QString line = QString::fromUtf8(m_proc->readLine()).trimmed();
         if (line.startsWith(QStringLiteral("out_time_us="))) {
             const qint64 us = line.mid(line.indexOf(QLatin1Char('=')) + 1).toLongLong();
             if (m_totalMs > 0) {
@@ -387,7 +387,11 @@ void FFmpegRunner::onFinished(int exitCode, QProcess::ExitStatus)
         emit finished(false, ExportCancelled, m_outPath, QStringLiteral("已取消"));
     } else if (exitCode != 0 || !produced) {
         setRunning(false);
-        const QString tail = QString::fromLocal8Bit(m_stderrBuffer.right(600));
+        // ffmpeg 的日志是 UTF-8；截尾可能切在多字节字符中间，跳过开头的续字节
+        QByteArray raw = m_stderrBuffer.right(600);
+        while (!raw.isEmpty() && (uchar(raw.at(0)) & 0xC0) == 0x80)
+            raw.remove(0, 1);
+        const QString tail = QString::fromUtf8(raw);
         emit finished(false, ExportFailed, m_outPath,
                       QStringLiteral("导出失败 (exit %1)\n%2").arg(exitCode).arg(tail));
     } else {

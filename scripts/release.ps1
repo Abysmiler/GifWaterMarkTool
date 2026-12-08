@@ -28,9 +28,18 @@ $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
 function Fail([string]$msg) { Write-Host "✗ $msg" -ForegroundColor Red; exit 1 }
 function Step([string]$msg) { Write-Host "▶ $msg" -ForegroundColor Cyan }
+# 外部命令一律只看退出码：Windows PowerShell 5.1 在 Stop 模式下会把原生命令的 stderr 输出
+# （如 gh 的 "release not found"、git push 的进度）当成异常抛出，所以这里在函数内局部改回 Continue
 function Run([string]$exe, [string[]]$argv) {
+    $ErrorActionPreference = 'Continue'
     & $exe @argv
     if ($LASTEXITCODE -ne 0) { Fail "$exe 失败（退出码 $LASTEXITCODE）" }
+}
+# 静默执行、只返回是否成功（退出码 0）
+function Probe([string]$exe, [string[]]$argv) {
+    $ErrorActionPreference = 'Continue'
+    & $exe @argv *> $null
+    return ($LASTEXITCODE -eq 0)
 }
 
 # ---------- 工具链 ----------
@@ -76,10 +85,8 @@ if ($Publish) {
     # 只排除本机 IDE 生成物（Qt Creator 的 .qtcreator/、CMake 生成的 .qmlls.ini）
     $dirty = @(git status --porcelain | Where-Object { $_ -notmatch '\.qtcreator/' -and $_ -notmatch '\.qmlls\.ini$' })
     if ($dirty.Count -gt 0) { Fail "有未提交（或未跟踪）的改动，先提交或加入 .gitignore：`n$($dirty -join "`n")" }
-    gh auth status *> $null
-    if ($LASTEXITCODE -ne 0) { Fail 'gh 未登录，先运行 gh auth login' }
-    gh release view $Tag --repo Abysmiler/GifWaterMarkTool *> $null
-    if ($LASTEXITCODE -eq 0) { Fail "GitHub 上已有 $Tag 的 Release；版本号要往上加" }
+    if (-not (Probe gh @('auth', 'status'))) { Fail 'gh 未登录，先运行 gh auth login' }
+    if (Probe gh @('release', 'view', $Tag, '--repo', 'Abysmiler/GifWaterMarkTool')) { Fail "GitHub 上已有 $Tag 的 Release；版本号要往上加" }
 
     $head = (git rev-parse HEAD).Trim()
     $localTag = git rev-parse -q --verify "refs/tags/$Tag^{commit}"
@@ -180,8 +187,7 @@ if (-not $Resume) {
     Step "打 tag $Tag 并推送"
     Run git @('tag', '-a', $Tag, '-m', "GifWaterMarkTool $Tag")
 }
-git rev-parse -q --verify "refs/tags/$Tag" *> $null
-if ($LASTEXITCODE -ne 0) { Run git @('fetch', 'origin', "refs/tags/${Tag}:refs/tags/$Tag") }
+if (-not (Probe git @('rev-parse', '-q', '--verify', "refs/tags/$Tag"))) { Run git @('fetch', 'origin', "refs/tags/${Tag}:refs/tags/$Tag") }
 Run git @('push', 'origin', $Tag)
 Step '创建 GitHub Release 并上传（失败可直接重跑本脚本补建）'
 Run gh @('release', 'create', $Tag, $Zip, (Join-Path $Out 'latest.json'),

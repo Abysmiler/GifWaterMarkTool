@@ -69,6 +69,7 @@ ApplicationWindow {
     property var  batchFailed: []        // [{path, err}]
     property string batchGifPath: ""     // 批量当前项的导出输入
     property string batchOutPath: ""     // 批量当前项的导出输出
+    property string batchLastOkPath: ""  // 最近一张导出成功的实际路径（重名时 C++ 会自动改成 _2，以回传的为准）
     property real batchWmX: 0
     property real batchWmY: 0
 
@@ -302,6 +303,7 @@ ApplicationWindow {
         window.batchOkCount = 0
         window.batchFailCount = 0
         window.batchFailed = []
+        window.batchLastOkPath = ""
         window.batchIndex = 0
         window.batchActive = true
         exportBatchItem()
@@ -358,6 +360,7 @@ ApplicationWindow {
                 // 逐张隔离：失败只记录，不打断后续
                 if (ok) {
                     window.batchOkCount++
+                    window.batchLastOkPath = path
                 } else {
                     window.batchFailCount++
                     var reason = String(err || "").replace(/\s+/g, " ").slice(0, 200)
@@ -371,10 +374,10 @@ ApplicationWindow {
                     if (window.batchFailCount > 0) {
                         resultDlg.show(window.batchFailed, window.batchOkCount, window.batchQueue.length)
                     } else if (window.batchQueue.length > 1) {
-                        toast.show(qsTr("批量导出完成 · 共 %1 张").arg(window.batchOkCount), true, window.batchOutPath)
+                        toast.show(qsTr("批量导出完成 · 共 %1 张").arg(window.batchOkCount), true, window.batchLastOkPath)
                         stamp.press()
                     } else {
-                        toast.show(qsTr("导出完成"), true, window.batchOutPath)
+                        toast.show(qsTr("导出完成"), true, window.batchLastOkPath)
                         stamp.press()
                     }
                 }

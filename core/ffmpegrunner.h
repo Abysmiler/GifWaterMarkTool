@@ -112,7 +112,8 @@ public:
     // 批量导出时 QML 用它把水印位置按第一张的比例换算到各张 GIF。
     Q_INVOKABLE QSize gifSize(const QString &gifPath) const;
 
-    // 拼命令 + 启动 QProcess（异步）。输入缺失/ffmpeg 缺失时直接 emit finished(false)
+    // 拼命令 + 启动 QProcess（异步）。输入缺失/ffmpeg 缺失时直接 emit finished(false)。
+    // 输出文件原子占位：outPath 已存在时自动改名 _2/_3…，绝不覆盖；实际路径经 finished 的 outputPath 回传
     Q_INVOKABLE void exportGif();
 
     // 中途取消：kill ffmpeg，finished 以 status=Cancelled 回调
@@ -171,7 +172,7 @@ private:
     // gifsicle 后处理（ffmpeg 成功后按需启动）
     void runGifsicle(const QString &gifsicleExe);
     void onGifsicleFinished(int exitCode, QProcess::ExitStatus exitStatus);
-    void removePartialOutput();   // 删本次导出写出的半成品（导出前就存在的文件不删）
+    void removePartialOutput();   // 删本次导出写出的半成品（只会是本次占位新建的文件）
 
     QProcess *m_proc = nullptr;
     QProcess *m_previewProc = nullptr;   // 异步预览专用（独立于导出 pipeline）
@@ -180,9 +181,8 @@ private:
     QString m_gifPath;
     QString m_waterPath;
     QString m_outPath;
-    QString m_runOutPath;       // 本次导出开工时的输出路径快照（导出中 outPath 属性再变也不影响收尾）
-    bool m_runOutPreexisted = false;   // 开工前该文件已存在（用户选择了覆盖）：取消/失败时不删
-    QString m_optPath;          // gifsicle 优化输出临时文件（m_runOutPath + ".opt.gif"）
+    QString m_runOutPath;       // 本次导出实际写入的文件：开工时按 outPath 原子占位（重名自动 _2），导出中 outPath 再变也不影响收尾
+    QString m_optPath;          // gifsicle 优化输出临时文件（同样原子占位）
 
     double m_wmX = 0.0;
     double m_wmY = 0.0;

@@ -14,4 +14,9 @@ QString ffmpegExecutable();
 // 解析顺序同 ffmpegExecutable；找不到时返回默认候选，交由调用方判断存在性。
 QString gifsicleExecutable();
 
+// 原子占位一个新文件名（导出输出的唯一出处）：依次尝试 path、base_2.ext、base_3.ext…，
+// 以 NewOnly（CREATE_NEW）建空文件占住名字，已存在的文件一律跳过、绝不覆盖。
+// 之后写入、失败或取消时删除的都只会是这个本次新建的文件。建不出来（目录不存在/无写权限）返回空串。
+QString reserveNewFile(const QString &path);
+
 } // namespace paths

@@ -32,7 +32,8 @@ FFmpegRunner::~FFmpegRunner()
 
 void FFmpegRunner::removePartialOutput()
 {
-    if (!m_runOutPreexisted && !m_runOutPath.isEmpty())
+    // m_runOutPath 是 paths::reserveNewFile 本次新建的文件，不会是用户原有的文件
+    if (!m_runOutPath.isEmpty())
         QFile::remove(m_runOutPath);
 }
 
@@ -282,10 +283,17 @@ void FFmpegRunner::exportGif()
         return;
     }
 
+    // 原子占位输出文件：同名已存在（如调完参数再导一次、批量里同名同秒）时自动改名 _2/_3…，绝不覆盖。
+    // 实际路径经 finished 的 outputPath 回传
+    const QString reserved = paths::reserveNewFile(m_outPath);
+    if (reserved.isEmpty()) {
+        emit finished(false, ExportFailed, QString(),
+                      QStringLiteral("无法在输出文件夹创建文件，请检查文件夹是否存在、可写"));
+        return;
+    }
     m_totalMs = gifprobe::durationMs(m_gifPath);
     m_exportGreen = m_greenScreen;
-    m_runOutPath = m_outPath;
-    m_runOutPreexisted = QFileInfo::exists(m_runOutPath);
+    m_runOutPath = reserved;
     m_optPath.clear();
     m_cancelled = false;
     m_stderrBuffer.clear();
@@ -303,7 +311,8 @@ void FFmpegRunner::exportGif()
     }
 
     QStringList args;
-    args << QStringLiteral("-y") << QStringLiteral("-i") << m_gifPath;
+    args << QStringLiteral("-y")   // 只会覆盖刚占下的空文件
+         << QStringLiteral("-i") << m_gifPath;
     if (needWaterFile)
         args << QStringLiteral("-i") << m_waterPath;
     args << QStringLiteral("-filter_complex") << buildFilterComplex()
@@ -445,7 +454,8 @@ void FFmpegRunner::onReadyReadStandardError()
 
 void FFmpegRunner::onFinished(int exitCode, QProcess::ExitStatus)
 {
-    const bool produced = QFileInfo::exists(m_runOutPath);
+    // 占位文件开工前就存在，「产出」须看是否写入了内容
+    const bool produced = QFileInfo(m_runOutPath).size() > 0;
 
     if (m_cancelled) {
         removePartialOutput();
@@ -480,8 +490,13 @@ void FFmpegRunner::onFinished(int exitCode, QProcess::ExitStatus)
 
 void FFmpegRunner::runGifsicle(const QString &gifsicleExe)
 {
-    m_optPath = m_runOutPath + QStringLiteral(".opt.gif");
-    QFile::remove(m_optPath);  // 清理上次残留
+    // 优化结果的临时文件也原子占位（同名已存在就换名），不删任何已有文件
+    m_optPath = paths::reserveNewFile(m_runOutPath + QStringLiteral(".opt.gif"));
+    if (m_optPath.isEmpty()) {
+        setRunning(false);
+        emit finished(true, ExportSuccess, m_runOutPath, QStringLiteral("（gifsicle 优化未生效，已用未优化版本）"));
+        return;
+    }
 
     if (!m_gifsicleProc) {
         m_gifsicleProc = new QProcess(this);
@@ -513,15 +528,20 @@ void FFmpegRunner::onGifsicleFinished(int exitCode, QProcess::ExitStatus)
         return;
     }
     setRunning(false);
-    const bool optOk = (exitCode == 0 && QFileInfo::exists(m_optPath));
+    const bool optOk = (exitCode == 0 && QFileInfo(m_optPath).size() > 0);
     if (optOk) {
-        QFile::remove(m_runOutPath);
-        if (QFile::rename(m_optPath, m_runOutPath)) {
+        if (QFile::remove(m_runOutPath) && QFile::rename(m_optPath, m_runOutPath)) {
             emit finished(true, ExportSuccess, m_runOutPath, QString());
             return;
         }
+        // 原文件已删、改名却失败：优化后的文件就是唯一成品，保留并报它的实际路径
+        if (!QFileInfo::exists(m_runOutPath)) {
+            emit finished(true, ExportSuccess, m_optPath,
+                          QStringLiteral("（优化后的文件没能改回原名，已保存为 %1）").arg(QFileInfo(m_optPath).fileName()));
+            return;
+        }
     }
-    // gifsicle 失败或 rename 失败：清理临时，降级用 ffmpeg 输出（仍算成功）
+    // gifsicle 失败，或原文件删不掉：清理临时，降级用 ffmpeg 输出（仍算成功）
     QFile::remove(m_optPath);
     emit finished(true, ExportSuccess, m_runOutPath,
                   QFileInfo::exists(m_runOutPath)

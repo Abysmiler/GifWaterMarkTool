@@ -1,6 +1,7 @@
 #include "paths.h"
 
 #include <QCoreApplication>
+#include <QFile>
 #include <QFileInfo>
 
 // CMake 注入源码 tools 目录（开发期 fallback）；未定义时为空串。
@@ -40,6 +41,22 @@ QString gifsicleExecutable()
         return devCand;
 
     return releaseCand;
+}
+
+QString reserveNewFile(const QString &path)
+{
+    const QFileInfo fi(path);
+    const QString stem = fi.path() + QLatin1Char('/') + fi.completeBaseName();
+    const QString suffix = fi.suffix().isEmpty() ? QString() : QLatin1Char('.') + fi.suffix();
+    for (int n = 1; n < 10000; ++n) {
+        const QString p = n == 1 ? path : stem + QLatin1Char('_') + QString::number(n) + suffix;
+        QFile f(p);
+        if (f.open(QIODevice::WriteOnly | QIODevice::NewOnly))
+            return p;            // 析构即关闭，留下空文件作占位
+        if (!QFileInfo::exists(p))
+            return QString();    // 不是重名，而是建不了
+    }
+    return QString();
 }
 
 } // namespace paths

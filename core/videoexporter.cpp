@@ -10,29 +10,6 @@
 #include <QHash>
 #include <QUrl>
 
-namespace {
-
-// 原子占位：依次尝试 path、base_2.ext、base_3.ext…，以 NewOnly（CREATE_NEW）建空文件占住名字。
-// 已存在的文件一律跳过、绝不覆盖；之后 ffmpeg 以 -y 写入、失败/取消时删除的都只会是这个本次占下的文件。
-// 建不出来（目录不存在/无写权限）返回空串。
-QString reserveOutPath(const QString &path)
-{
-    const QFileInfo fi(path);
-    const QString stem = fi.path() + QLatin1Char('/') + fi.completeBaseName();
-    const QString suffix = fi.suffix().isEmpty() ? QString() : QLatin1Char('.') + fi.suffix();
-    for (int n = 1; n < 10000; ++n) {
-        const QString p = n == 1 ? path : stem + QLatin1Char('_') + QString::number(n) + suffix;
-        QFile f(p);
-        if (f.open(QIODevice::WriteOnly | QIODevice::NewOnly))
-            return p;            // 析构即关闭，留下空文件作占位
-        if (!QFileInfo::exists(p))
-            return QString();    // 不是重名，而是建不了
-    }
-    return QString();
-}
-
-} // namespace
-
 VideoExporter::VideoExporter(QObject *parent) : QObject(parent) {}
 
 VideoExporter::~VideoExporter()
@@ -45,7 +22,7 @@ VideoExporter::~VideoExporter()
         m_proc->kill();
         m_proc->waitForFinished(3000);   // 等进程退出、释放文件句柄，才删得掉
     }
-    QFile::remove(m_outPath);   // reserveOutPath 本次新建的占位文件，不会是已有文件
+    QFile::remove(m_outPath);   // paths::reserveNewFile 本次新建的占位文件，不会是已有文件
     clearGraphFile();
 }
 
@@ -178,7 +155,7 @@ void VideoExporter::exportConcat(const QVariantList &segments,
     }
     m_graphFile->close();   // 关闭但保留文件，供 ffmpeg 读取；clearGraphFile 时删除
 
-    const QString reserved = reserveOutPath(outPath);
+    const QString reserved = paths::reserveNewFile(outPath);
     if (reserved.isEmpty()) {
         clearGraphFile();
         emit finished(false, ExportFailed, QString(),
@@ -205,7 +182,7 @@ void VideoExporter::exportConcat(const QVariantList &segments,
     }
 
     QStringList args;
-    args << QStringLiteral("-y")   // 只会覆盖 reserveOutPath 刚占下的空文件，不会碰到已有文件
+    args << QStringLiteral("-y")   // 只会覆盖 paths::reserveNewFile 刚占下的空文件，不会碰到已有文件
          << inputArgs
          << QStringLiteral("-/filter_complex") << m_graphFile->fileName()
          << QStringLiteral("-map") << QStringLiteral("[out]")
@@ -266,7 +243,7 @@ void VideoExporter::onFinished(int exitCode, QProcess::ExitStatus)
     clearGraphFile();
 
     if (m_cancelled) {
-        // m_outPath 是 reserveOutPath 本次新建的占位文件，删掉残片免得堆积
+        // m_outPath 是 paths::reserveNewFile 本次新建的占位文件，删掉残片免得堆积
         QFile::remove(m_outPath);
         setRunning(false);
         emit finished(false, ExportCancelled, m_outPath, QStringLiteral("已取消"));

@@ -39,6 +39,9 @@ class AppUpdater : public QObject {
     Q_PROPERTY(QString releasePageUrl READ releasePageUrl CONSTANT)
     // 内嵌的更新日志（resources/changelog.json，新到旧），设置页展示用
     Q_PROPERTY(QVariantList changelog READ changelog CONSTANT)
+    // 启动时自动检查的间隔天数：1=每天、7=每 7 天、0=不自动检查（手动检查不受影响）。
+    // 持久化在 update/autoCheckDays，缺省或其他值按 1 处理
+    Q_PROPERTY(int autoCheckDays READ autoCheckDays WRITE setAutoCheckDays NOTIFY autoCheckDaysChanged)
     // 测试用：默认 GitHub 发布地址与本程序所在目录
     Q_PROPERTY(QString releasesBase READ releasesBase WRITE setReleasesBase NOTIFY configChanged)
     Q_PROPERTY(QString installDir READ installDir WRITE setInstallDir NOTIFY configChanged)
@@ -62,12 +65,14 @@ public:
     QString installBlockReason() const;
     QString releasePageUrl() const;
     QVariantList changelog() const;
+    int autoCheckDays() const { return m_autoCheckDays; }
+    void setAutoCheckDays(int days);
     QString releasesBase() const { return m_base; }
     void setReleasesBase(const QString &v);
     QString installDir() const { return m_installDir; }
     void setInstallDir(const QString &v);
 
-    // 启动时调用：清理上次更新的残留；版本与上次运行不同则发 justUpdated；到期则静默检查
+    // 启动时调用：清理上次更新的残留；版本与上次运行不同则发 justUpdated；按 autoCheckDays 到期则静默检查
     Q_INVOKABLE void startup();
     // delayMs 后执行 startup()。用 C++ 计时器：QML Timer 跟随动画驱动，窗口不出帧（如升级后重启的窗口不在前台）时会停住
     Q_INVOKABLE void scheduleStartup(int delayMs);
@@ -82,8 +87,11 @@ public:
     // ---- 纯函数（供测试）----
     // 版本比较：a>b 返回 1，相等 0，a<b -1；任一不是 x.y.z（可带前缀 v）返回 -2
     static int compareVersions(const QString &a, const QString &b);
-    // 距上次检查满 20 小时（或时钟回拨）才再检查；lastMs<=0 表示从未检查
-    static bool isDueForAutoCheck(qint64 lastMs, qint64 nowMs);
+    // 是否该自动检查：intervalDays<=0 表示已关闭，永不到期；否则距上次检查满 intervalDays 天（留 4 小时余量，
+    // 免得每天差不多同一时间打开时差几分钟被跳过），或时钟回拨才检查；lastMs<=0 表示从未检查
+    static bool isDueForAutoCheck(qint64 lastMs, qint64 nowMs, int intervalDays);
+    // 只接受 0/1/7，其他值按默认 1 处理
+    static int normalizeAutoCheckDays(int days);
 
     struct Manifest {
         QString version, date, asset, sha256;
@@ -98,6 +106,7 @@ signals:
     void infoChanged();
     void progressChanged();
     void configChanged();
+    void autoCheckDaysChanged();
     void justUpdated(const QString &fromVersion, const QString &toVersion);
 
 private:
@@ -126,6 +135,7 @@ private:
     QStringList m_notes;
     qint64 m_size = 0;
     int m_progress = 0;
+    int m_autoCheckDays = 1;
     QString m_base;
     QString m_installDir;
 };

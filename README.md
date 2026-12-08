@@ -63,4 +63,4 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\release.ps1 -QtRoo
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\release.ps1 -QtRoot $env:QT_ROOT -Publish
 ```
 
-程序启动后每天最多检查一次 GitHub 最新 Release（也可在「设置 → 关于 → 检查更新」手动检查），确认后下载、校验 SHA-256，由随包的 `gwm-updater.exe` 在程序退出后原地替换并重新启动；设置、日志和安装目录里的其他文件不受影响，失败会自动恢复原版本。从开发构建目录运行或安装目录不可写时，只提示并打开发布页。
+程序启动时按「设置 → 更新 → 自动检查更新」的频率（每天 / 每 7 天 / 关闭，默认每天）检查 GitHub 最新 Release，有新版才提示，也可在同一处点「检查更新」手动检查。确认后下载、校验 SHA-256，由随包的 `gwm-updater.exe` 在程序退出后原地替换并重新启动；设置、日志和安装目录里的其他文件不受影响，失败会自动恢复原版本。从开发构建目录运行或安装目录不可写时，只提示并打开发布页。

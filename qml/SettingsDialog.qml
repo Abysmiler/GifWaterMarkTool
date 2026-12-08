@@ -5,7 +5,7 @@ import QtQuick.Effects
 import GifWaterMarkTool
 
 // 设置弹窗：浮于应用之上的纯色面板，可按标题栏拖动；不压暗主界面。
-// 三项真实偏好（记忆上次水印 / 默认深度压缩 / 记忆导出文件夹）+ 关于。
+// 三项真实偏好（记忆上次水印 / 默认深度压缩 / 记忆导出文件夹）+ 更新 + 关于。
 Item {
     id: dlg
     anchors.fill: parent
@@ -22,9 +22,12 @@ Item {
     property var changelog: []
     property string updateStatus: ""
     property bool updateChecking: false
+    property int autoCheckDays: 1           // 1=每天 7=每 7 天 0=关闭（AppUpdater.autoCheckDays）
+    readonly property var _autoCheckOptions: [1, 7, 0]
 
     signal closed()
     signal checkUpdateRequested()
+    signal autoCheckDaysSelected(int days)
     signal rememberWatermarkToggled(bool v)
     signal deepCompressToggled(bool v)
     signal rememberOutFolderToggled(bool v)
@@ -183,6 +186,68 @@ Item {
                         }
                     }
 
+                    // ---------- 更新 ----------
+                    Section {
+                        Layout.fillWidth: true
+                        Layout.leftMargin: Theme.pad
+                        Layout.rightMargin: Theme.pad
+                        title: qsTr("更新")
+                        subtitle: "UPDATE"
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 10
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 2
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: qsTr("自动检查更新")
+                                    font.family: Theme.fontUI
+                                    font.pixelSize: 13
+                                    color: Theme.text
+                                    elide: Text.ElideRight
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: qsTr("启动时联网检查，有新版才提示，不会自动安装")
+                                    font.family: Theme.fontUI
+                                    font.pixelSize: 11
+                                    color: Theme.textFaint
+                                    wrapMode: Text.WordWrap
+                                }
+                            }
+                            Segmented {
+                                objectName: "autoCheckSegmented"
+                                Layout.preferredWidth: 190
+                                model: [qsTr("每天"), qsTr("每 7 天"), qsTr("关闭")]
+                                currentIndex: Math.max(0, dlg._autoCheckOptions.indexOf(dlg.autoCheckDays))
+                                onActivated: function(index) { dlg.autoCheckDaysSelected(dlg._autoCheckOptions[index]) }
+                            }
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 10
+                            Text {
+                                objectName: "updateStatusText"
+                                Layout.fillWidth: true
+                                text: dlg.updateStatus
+                                color: Theme.textFaint
+                                font.family: Theme.fontUI
+                                font.pixelSize: 11
+                                elide: Text.ElideRight
+                            }
+                            AppButton {
+                                objectName: "checkUpdateButton"
+                                text: dlg.updateChecking ? qsTr("检查中…") : qsTr("检查更新")
+                                kind: "ghost"
+                                implicitHeight: 30
+                                enabled: !dlg.updateChecking
+                                onClicked: dlg.checkUpdateRequested()
+                            }
+                        }
+                    }
+
                     // ---------- 更新日志 ----------
                     Section {
                         Layout.fillWidth: true
@@ -265,32 +330,6 @@ Item {
                                 font.pixelSize: 12
                             }
                             Item { Layout.fillWidth: true }
-                        }
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: 10
-                            Text {
-                                text: qsTr("更新")
-                                color: Theme.textDim
-                                font.family: Theme.fontUI
-                                font.pixelSize: 12
-                            }
-                            Text {
-                                Layout.fillWidth: true
-                                text: dlg.updateStatus
-                                color: Theme.textFaint
-                                font.family: Theme.fontUI
-                                font.pixelSize: 11
-                                elide: Text.ElideRight
-                            }
-                            AppButton {
-                                objectName: "checkUpdateButton"
-                                text: dlg.updateChecking ? qsTr("检查中…") : qsTr("检查更新")
-                                kind: "ghost"
-                                implicitHeight: 30
-                                enabled: !dlg.updateChecking
-                                onClicked: dlg.checkUpdateRequested()
-                            }
                         }
                         RowLayout {
                             Layout.fillWidth: true

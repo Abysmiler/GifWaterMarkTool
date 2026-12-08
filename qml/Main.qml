@@ -754,6 +754,8 @@ ApplicationWindow {
             changelog: appUpdater.changelog
             updateStatus: window.updateStatusText()
             updateChecking: appUpdater.state === AppUpdater.Checking
+            autoCheckDays: appUpdater.autoCheckDays
+            onAutoCheckDaysSelected: function(days) { appUpdater.autoCheckDays = days }
             rememberWatermark: wmSettings.memoryEnabled
             deepCompress: prefs.deepCompress
             rememberOutFolder: prefs.rememberOutFolder
@@ -1027,7 +1029,10 @@ ApplicationWindow {
         case AppUpdater.Downloading:
         case AppUpdater.Ready:     return qsTr("发现新版本 v%1").arg(appUpdater.latestVersion)
         case AppUpdater.Error:     return appUpdater.errorString
-        default:                   return qsTr("每天自动检查一次")
+        default:
+            return appUpdater.autoCheckDays === 0 ? qsTr("当前版本 v%1 · 自动检查已关闭").arg(Qt.application.version)
+                 : appUpdater.autoCheckDays === 7 ? qsTr("当前版本 v%1 · 每 7 天自动检查一次").arg(Qt.application.version)
+                 : qsTr("当前版本 v%1 · 每天自动检查一次").arg(Qt.application.version)
         }
     }
     AppUpdater {

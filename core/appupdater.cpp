@@ -27,7 +27,9 @@ const char *kUpdaterExe = "gwm-updater.exe";
 // gwm-updater 的事务标记（与 updater/main.cpp 的 kIncomplete 对应）：存在说明上次更新中断或回滚未完成
 const char *kIncompleteMarker = "/.gwm-backup/INCOMPLETE";
 const qint64 kMaxPackage = 1024LL * 1024 * 1024;   // 1 GB：防清单写错把磁盘写满
-const qint64 kAutoCheckIntervalMs = 20LL * 3600 * 1000;
+const qint64 kDayMs = 24LL * 3600 * 1000;
+const qint64 kAutoCheckSlackMs = 4LL * 3600 * 1000;   // 到期判定提前 4 小时（「每天」即满 20 小时）
+const char *kAutoCheckDaysKey = "update/autoCheckDays";
 
 // x.y.z（可带前缀 v），各段 0~99999
 bool parseVersion(const QString &s, int out[3])
@@ -50,6 +52,10 @@ AppUpdater::AppUpdater(QObject *parent)
     // 跟随系统代理（如 Clash 的「系统代理」），直连 GitHub 常不稳定
     QNetworkProxyFactory::setUseSystemConfiguration(true);
     m_nam = new QNetworkAccessManager(this);
+    // 读不成整数（被手改坏）按默认「每天」，不能当成 0（关闭）
+    bool ok = false;
+    const int days = QSettings().value(QLatin1String(kAutoCheckDaysKey), 1).toInt(&ok);
+    m_autoCheckDays = ok ? normalizeAutoCheckDays(days) : 1;
 }
 
 AppUpdater::~AppUpdater()
@@ -93,6 +99,16 @@ void AppUpdater::setInstallDir(const QString &v)
     if (m_installDir != v) { m_installDir = v; emit configChanged(); emit stateChanged(); }
 }
 
+void AppUpdater::setAutoCheckDays(int days)
+{
+    days = normalizeAutoCheckDays(days);
+    if (m_autoCheckDays == days)
+        return;
+    m_autoCheckDays = days;
+    QSettings().setValue(QLatin1String(kAutoCheckDaysKey), days);
+    emit autoCheckDaysChanged();
+}
+
 QString AppUpdater::workDir() const { return m_installDir + QStringLiteral("/.gwm-update"); }
 QString AppUpdater::payloadDir() const { return workDir() + QStringLiteral("/payload"); }
 
@@ -119,9 +135,17 @@ int AppUpdater::compareVersions(const QString &a, const QString &b)
     return 0;
 }
 
-bool AppUpdater::isDueForAutoCheck(qint64 lastMs, qint64 nowMs)
+bool AppUpdater::isDueForAutoCheck(qint64 lastMs, qint64 nowMs, int intervalDays)
 {
-    return lastMs <= 0 || nowMs < lastMs || nowMs - lastMs >= kAutoCheckIntervalMs;
+    if (intervalDays <= 0)
+        return false;
+    const qint64 interval = intervalDays * kDayMs - kAutoCheckSlackMs;
+    return lastMs <= 0 || nowMs < lastMs || nowMs - lastMs >= interval;
+}
+
+int AppUpdater::normalizeAutoCheckDays(int days)
+{
+    return (days == 0 || days == 7) ? days : 1;
 }
 
 bool AppUpdater::parseManifest(const QByteArray &json, Manifest &out, QString &why)
@@ -223,7 +247,9 @@ void AppUpdater::startup()
         emit justUpdated(last, cur);
     }
     const qint64 lastCheck = s.value(QStringLiteral("update/lastCheckMs"), 0).toLongLong();
-    if (isDueForAutoCheck(lastCheck, QDateTime::currentMSecsSinceEpoch()))
+    if (m_autoCheckDays <= 0)
+        qDebug("[update] 已关闭自动检查");
+    else if (isDueForAutoCheck(lastCheck, QDateTime::currentMSecsSinceEpoch(), m_autoCheckDays))
         check(true);
 }
 

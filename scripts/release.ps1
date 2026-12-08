@@ -167,7 +167,7 @@ $latest = [ordered]@{
 $md = @("## $Tag（$($top.date)）", '') + ($Notes | ForEach-Object { "- $_" }) + @('',
     '### 安装 / 更新',
     "- 首次安装：下载 $Name.zip，解压到固定文件夹，运行 GifWaterMarkTool.exe。",
-    '- 已安装 v1.1.0 及以上：程序会自动提示更新，也可在「设置 → 关于 → 检查更新」手动检查。',
+    '- 已安装 v1.1.0 及以上：程序会自动提示更新，也可在「设置」里点「检查更新」手动检查。',
     '- latest.json 是自动更新清单，无需下载。')
 [IO.File]::WriteAllText((Join-Path $Out 'release-notes.md'), ($md -join "`n") + "`n", $Utf8NoBom)
 
